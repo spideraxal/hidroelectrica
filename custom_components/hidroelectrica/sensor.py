@@ -7,7 +7,6 @@ import datetime
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.components.sensor import SensorStateClass
 from .const import DOMAIN, ATTRIBUTION
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +48,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         # Senzorii de bază (exemplu, dacă ai deja aceste clase definite)
         entities.append(DateContractSensor(coordinator, entry, uan, acc_no))
         entities.append(FacturaRestantaSensor(coordinator, entry, uan, acc_no))
+        entities.append(IndexCurentSensor(coordinator, entry, uan, acc_no))
 
         # -------------------------------------------------
         # 1. Creăm senzori ISTORIC FACTURI, câte unul per an
@@ -131,17 +131,28 @@ class HidroelectricaBaseSensor(CoordinatorEntity, SensorEntity):
         """Setează identificatorul explicit al entității."""
         self._attr_entity_id = value
 
+    @staticmethod
+    def _safe_address_parts(address_str, index, default="N/A"):
+        """Extrage o componentă din adresă, cu fallback la default."""
+        parts = address_str.split(", ") if address_str else []
+        if index < len(parts):
+            return parts[index]
+        return default
+
     @property
     def device_info(self):
         """Grupăm senzorii într-un "device" pentru fiecare UAN."""
         val_data = self._validate_login_data()
-        set_data = self._get_user_setting_data()
+        address = val_data.get("Address", "N/A")
+        street = self._safe_address_parts(address, 1, "N/A").capitalize()
+        number = self._safe_address_parts(address, 0, "N/A")
+        city = self._safe_address_parts(address, 2, "N/A").capitalize()
         return {
             "identifiers": {(DOMAIN, f"{self._config_entry.entry_id}_{self._uan}")},
-            "name": f"Hidroelectrica România - {val_data.get('Address', 'N/A').split(', ')[1].capitalize()}, {val_data.get('Address', 'N/A').split(', ')[0]}, {val_data.get('Address', 'N/A').split(', ')[2].capitalize()} ({self._uan})",
+            "name": f"Hidroelectrica România - {street}, {number}, {city} ({self._uan})",
             "manufacturer": "Ciprian Nicolae (cnecrea)",
             "model": "Hidroelectrica România",
-            "entry_type": "service",  # sau "device"
+            "entry_type": "service",
         }
 
     def _acc_data(self):
@@ -200,26 +211,22 @@ class DateContractSensor(HidroelectricaBaseSensor):
         val_data = self._validate_login_data()
         set_data = self._get_user_setting_data()
 
+        address = val_data.get("Address", "N/A")
+        street = self._safe_address_parts(address, 1, "N/A").capitalize()
+        number = self._safe_address_parts(address, 0, "N/A")
+
         return {
             "Numele și prenumele": f"{val_data.get('FirstName', 'N/A').capitalize()} {val_data.get('LastName', 'N/A').capitalize()}",
             "Telefon de contact": val_data.get("PrimeryContactNumber", "N/A"),
             "Număr cont utilitate": val_data.get("UtilityAccountNumber", "N/A"),
             "Cod loc de consum (NLC)": val_data.get("BPNumber", "N/A"),
             "Tip client": val_data.get("CustomerTypeDesc", "N/A"),
-            "Adresa de consum": f"Strada {val_data.get('Address', 'N/A').split(', ')[1].capitalize()}, {val_data.get('Address', 'N/A').split(', ')[0]}",
+            "Adresa de consum": f"Strada {street}, {number}",
             "Localitate": val_data.get("CityName", "N/A").capitalize(),
             "Țară": val_data.get("Country", "N/A").capitalize(),
             "Ultima actualizare de date": set_data.get("LastUpdate", "N/A"),
             "attribution": ATTRIBUTION,
         }
-
-    def _validate_login_data(self):
-        """Returnează sub-dicționarul validate_user_login (API_URL_VALIDATE_LOGIN)."""
-        return self._acc_data().get("validate_user_login", {})
-
-    def _get_user_setting_data(self):
-        """Returnează sub-dicționarul get_user_setting (API_URL_GET_USER_SETTING)."""
-        return self._acc_data().get("get_user_setting", {})
 
 
 # ------------------------------------------------------------------------
@@ -282,8 +289,9 @@ class FacturaRestantaSensor(HidroelectricaBaseSensor):
                 return "Da"
             elif rembalance_value < 0:
                 return "Sold"
+            else:
+                return "Nu"
         else:
-            # Dacă rembalance_value este None, tratăm acest caz
             _LOGGER.debug("Rembalance value is None, returning default 'Nu'")
             return "Nu"
 
@@ -379,6 +387,114 @@ class FacturaRestantaSensor(HidroelectricaBaseSensor):
         _LOGGER.debug(f"Data returned by _get_bill_data: {bill_data}")
         return bill_data
 
+
+
+# ------------------------------------------------------------------------
+# IndexCurentSensor
+# ------------------------------------------------------------------------
+class IndexCurentSensor(HidroelectricaBaseSensor):
+    """
+    Senzor care afișează indexul curent al contorului (ultima citire).
+    Folosește datele din GetMeterCounterSeries și GetMeterReadHistory.
+    """
+
+    def __init__(self, coordinator, config_entry, utility_account_number, account_number):
+        super().__init__(coordinator, config_entry, utility_account_number, account_number)
+        self._attr_name = "Index curent"
+        self._attr_unique_id = f"{config_entry.entry_id}_{utility_account_number}_index_curent"
+        self._attr_entity_id = f"sensor.{DOMAIN}_index_curent_{utility_account_number}"
+        self._attr_icon = "mdi:counter"
+        self._attr_native_unit_of_measurement = "kWh"
+        self._attr_state_class = "total_increasing"
+        self._attr_device_class = "energy"
+
+    @property
+    def entity_id(self):
+        return self._attr_entity_id
+
+    @entity_id.setter
+    def entity_id(self, value):
+        self._attr_entity_id = value
+
+    @property
+    def native_value(self):
+        """Returnează ultimul index (cea mai recentă citire)."""
+        cs_data = self._acc_data().get("get_meter_counter_series", {})
+        data_list = cs_data.get("result", {}).get("Data", [])
+        if not data_list:
+            return None
+        index_str = data_list[0].get("Index", "")
+        if not index_str:
+            return None
+        values = index_str.split(",")
+        try:
+            return int(values[-1])
+        except (ValueError, IndexError):
+            return None
+
+    @property
+    def extra_state_attributes(self):
+        """Atribute cu detalii despre POD, contor și istoric citiri."""
+        acc = self._acc_data()
+        attributes = {}
+
+        # POD info
+        pods_data = acc.get("get_pods", {})
+        pods_list = pods_data.get("result", {}).get("Data", [])
+        if pods_list:
+            pod_info = pods_list[0]
+            attributes["POD"] = pod_info.get("pod", "N/A")
+            attributes["Instalație"] = pod_info.get("installation", "N/A")
+
+        # Counter series info
+        cs_data = acc.get("get_meter_counter_series", {})
+        cs_list = cs_data.get("result", {}).get("Data", [])
+        if cs_list:
+            cs = cs_list[0]
+            attributes["Serie contor"] = cs.get("CounterSeries", "N/A")
+            mr_date = cs.get("MrDate", "")
+            if mr_date:
+                try:
+                    dt = datetime.datetime.fromisoformat(mr_date.replace("Z", "+00:00"))
+                    attributes["Data ultimei citiri"] = dt.strftime("%d/%m/%Y")
+                except ValueError:
+                    attributes["Data ultimei citiri"] = mr_date
+
+        # Previous meter read info
+        prev_data = acc.get("get_previous_meter_read", {})
+        prev_list = prev_data.get("result", {}).get("Data", [])
+        if prev_list:
+            prev = prev_list[0]
+            attributes["Index anterior"] = prev.get("prevMRResult", "N/A")
+            prev_date = prev.get("prevMRDate", "")
+            if prev_date:
+                try:
+                    dt = datetime.datetime.fromisoformat(prev_date.replace("Z", "+00:00"))
+                    attributes["Data citirii anterioare"] = dt.strftime("%d/%m/%Y")
+                except ValueError:
+                    attributes["Data citirii anterioare"] = prev_date
+            attributes["Unitate"] = prev.get("uom", "N/A")
+            attributes["Tip registru"] = prev.get("registerCat", "N/A")
+            attributes["Distribuitor"] = prev.get("distributor", "N/A")
+            attributes["Furnizor"] = prev.get("supplier", "N/A")
+            attributes["Client distribuitor"] = prev.get("distCustomer", "N/A")
+            attributes["Interval citire"] = prev.get("meterInterval", "N/A")
+
+        # Read history (last entries)
+        hist_data = acc.get("get_meter_read_history", {})
+        hist_list = hist_data.get("result", {}).get("Data", [])
+        if hist_list:
+            attributes["---------------"] = ""
+            attributes["Istoric citiri"] = len(hist_list)
+            for idx, entry in enumerate(hist_list):
+                date_str = entry.get("Date", "N/A")
+                index_val = entry.get("Index", "N/A")
+                reading_type = entry.get("ReadingType", "")
+                attr_key = f"#{idx + 1} {date_str} ({reading_type})"
+                attributes[attr_key] = f"{index_val} kWh"
+
+        attributes["attribution"] = ATTRIBUTION
+        return attributes
 
 
 # ------------------------------------------------------------------------

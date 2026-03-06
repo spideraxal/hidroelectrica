@@ -2,13 +2,13 @@
   "domain": "hidroelectrica",
   "name": "Hidroelectrica România",
   "codeowners": [
-    "@cnecrea"
+    "@spideraxal"
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/cnecrea/hidroelectrica",
+  "documentation": "https://github.com/spideraxal/hidroelectrica",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/cnecrea/hidroelectrica/issues",
+  "issue_tracker": "https://github.com/spideraxal/hidroelectrica/issues",
   "requirements": [],
-  "version": "2.5.5"
+  "version": "3.0.0"
 }

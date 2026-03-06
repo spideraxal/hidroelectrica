@@ -1,10 +1,10 @@
+> Cod original: https://github.com/cnecrea/hidroelectrica
+
 ![logo](https://github.com/user-attachments/assets/fef5f68d-5137-4fab-90c5-da8dc28abbae)
 
 # Hidroelectrica România - Integrare pentru Home Assistant 🏠🇷🇴
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![GitHub Release](https://img.shields.io/github/v/release/cnecrea/hidroelectrica)](https://github.com/cnecrea/hidroelectrica/releases)
-![Total descărcări pentru toate versiunile](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cnecrea/hidroelectrica/main/statistici/shields/descarcari.json)
-![Descărcări pentru ultima versiune](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cnecrea/hidroelectrica/main/statistici/shields/ultima_release.json)
+[![GitHub Release](https://img.shields.io/github/v/release/spideraxal/hidroelectrica)](https://github.com/spideraxal/hidroelectrica/releases)
 
 
 Această integrare pentru Home Assistant oferă **monitorizare completă** a datelor contractuale, facturilor curente, și istoricul plăților pentru utilizatorii Hidroelectrica România. Integrarea este configurabilă prin interfața UI și permite afișarea informațiilor utile în timp real. 🚀
@@ -26,13 +26,21 @@ Această integrare pentru Home Assistant oferă **monitorizare completă** a dat
       - Ultima actualizare de date
 
 ### Senzor `Index curent`:
-  - **🔍 Monitorizare date index**:
-      - Afișează informații detaliate despre indexul curent al contorului (**de moment, indisponibil**).
+  - **🔍 Monitorizare index contor**:
+      - Afișează indexul curent al contorului (ultima citire disponibilă, în kWh).
+      - Compatibil cu Energy Dashboard din Home Assistant (state_class: total_increasing, device_class: energy).
   - **📊 Atribute disponibile**:
-      - **Numărul dispozitivului**: ID-ul dispozitivului asociat contorului.
-      - **Tip de contor**: Indică tipul contorului.
-      - **Data de început a citirii**: Data de început a perioadei de citire.
-      - **Data de final a citirii**: Data de final a perioadei de citire.
+      - **POD**: Punctul de livrare
+      - **Instalație**: Numărul instalației
+      - **Serie contor**: Numărul de serie al contorului
+      - **Data ultimei citiri**: Data la care s-a făcut citirea curentă
+      - **Index anterior**: Valoarea indexului la citirea precedentă
+      - **Data citirii anterioare**: Data citirii precedente
+      - **Distribuitor**: Operatorul de distribuție
+      - **Furnizor**: Furnizorul de energie
+      - **Client distribuitor**: Numele clientului la distribuitor
+      - **Interval citire**: Frecvența de citire a contorului
+      - **Istoric citiri**: Lista completă a citirilor anterioare cu date și tip (Autocitire/Regularizare)
 
 
 
@@ -70,15 +78,15 @@ Această integrare pentru Home Assistant oferă **monitorizare completă** a dat
 ## 🚀 Instalare
 
 ### 💡 Instalare prin HACS:
-1. Adaugă [depozitul personalizat](https://github.com/cnecrea/hidroelectrica) în HACS. 🛠️
+1. Adaugă [depozitul personalizat](https://github.com/spideraxal/hidroelectrica) în HACS. 🛠️
 
-[![Deschide instanța ta Home Assistant și accesează un depozit din cadrul magazinului comunitar Home Assistant (Home Assistant Community Store).](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cnecrea&repository=hidroelectrica&category=Integration)
+[![Deschide instanța ta Home Assistant și accesează un depozit din cadrul magazinului comunitar Home Assistant (Home Assistant Community Store).](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=spideraxal&repository=hidroelectrica&category=Integration)
 
 3. Caută integrarea **Hidroelectrica România** și instaleaz-o. ✅
 4. Repornește Home Assistant și configurează integrarea. 🔄
 
 ### ✋ Instalare manuală:
-1. Clonează sau descarcă [depozitul GitHub](https://github.com/cnecrea/hidroelectrica). 📂
+1. Clonează sau descarcă [depozitul GitHub](https://github.com/spideraxal/hidroelectrica). 📂
 2. Copiază folderul `custom_components/hidroelectrica` în directorul `custom_components` al Home Assistant. 🗂️
 3. Repornește Home Assistant și configurează integrarea. 🔧
 
@@ -121,22 +129,11 @@ entities:
 
 ---
 
-## ☕ Susține dezvoltatorul
-
-Dacă ți-a plăcut această integrare și vrei să sprijini munca depusă, **invită-mă la o cafea**! 🫶  
-Nu costă nimic, iar contribuția ta ajută la dezvoltarea viitoare a proiectului. 🙌  
-
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Susține%20dezvoltatorul-orange?style=for-the-badge&logo=buy-me-a-coffee)](https://buymeacoffee.com/cnecrea)
-
-Mulțumesc pentru sprijin și apreciez fiecare gest de susținere! 🤗
-
---- 
-
 ## 🧑‍💻 Contribuții
 
-Contribuțiile sunt binevenite! Simte-te liber să trimiți un pull request sau să raportezi probleme [aici](https://github.com/cnecrea/hidroelectrica/issues).
+Contribuțiile sunt binevenite! Simte-te liber să trimiți un pull request sau să raportezi probleme [aici](https://github.com/spideraxal/hidroelectrica/issues).
 
 ---
 
 ## 🌟 Suport
-Dacă îți place această integrare, oferă-i un ⭐ pe [GitHub](https://github.com/cnecrea/hidroelectrica/)! 😊
+Dacă îți place această integrare, oferă-i un ⭐ pe [GitHub](https://github.com/spideraxal/hidroelectrica/)! 😊

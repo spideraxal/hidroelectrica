@@ -24,6 +24,10 @@ from .const import (
     API_URL_GET_BILL,
     API_URL_GET_BILL_HISTORY,
     API_URL_GET_USAGE_GENERATION,
+    API_URL_GET_PODS,
+    API_URL_GET_METER_COUNTER_SERIES,
+    API_URL_GET_METER_READ_HISTORY,
+    API_URL_GET_PREVIOUS_METER_READ,
 )
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -320,6 +324,68 @@ class HidroelectricaAPI:
             payload=payload,
             headers=self._auth_header,
             descriere="GetUsageGeneration (Istoric consum/generare)"
+        )
+
+    def get_pods(self, utility_account_number):
+        """Obține lista de POD-uri (puncte de livrare) pentru un UAN."""
+        payload = {
+            "utilityAccountNumber": utility_account_number
+        }
+        return self._post_request(
+            API_URL_GET_PODS,
+            payload=payload,
+            headers=self._auth_header,
+            descriere="GetPods (Puncte de livrare)"
+        )
+
+    def get_meter_counter_series(self, utility_account_number, installation, pod):
+        """Obține seria de index-uri (istoric citiri contor) pentru un POD."""
+        payload = {
+            "utilityAccountNumber": utility_account_number,
+            "InstallationNumber": installation,
+            "podValue": pod,
+            "LanguageCode": "RO"
+        }
+        return self._post_request(
+            API_URL_GET_METER_COUNTER_SERIES,
+            payload=payload,
+            headers=self._auth_header,
+            descriere="GetMeterCounterSeries (Index contor)"
+        )
+
+    def get_meter_read_history(self, utility_account_number, installation, pod, serial_number):
+        """Obține istoricul detaliat al citirilor contorului."""
+        payload = {
+            "utilityAccountNumber": utility_account_number,
+            "podValue": pod,
+            "LanguageCode": "RO",
+            "InstallationNumber": installation,
+            "SerialNumber": serial_number
+        }
+        return self._post_request(
+            API_URL_GET_METER_READ_HISTORY,
+            payload=payload,
+            headers=self._auth_header,
+            descriere="GetMeterReadHistory (Istoric citiri contor)"
+        )
+
+    def get_previous_meter_read(self, utility_account_number, installation, pod, customer_number):
+        """Obține ultima citire anterioară a contorului."""
+        payload = {
+            "UtilityAccountNumber": utility_account_number,
+            "InstallationNumber": installation,
+            "podValue": pod,
+            "LanguageCode": "RO",
+            "UserID": int(self._user_id) if self._user_id else 0,
+            "BasicValue": "",
+            "CustomerNumber": customer_number,
+            "Distributor": ""
+        }
+        return self._post_request(
+            API_URL_GET_PREVIOUS_METER_READ,
+            payload=payload,
+            headers=self._auth_header,
+            descriere="GetPreviousMeterRead (Citire anterioară contor)"
         )
 
     def _post_request(self, url, payload, headers, descriere="Fără descriere"):

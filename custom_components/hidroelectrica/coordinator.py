@@ -128,6 +128,40 @@ class HidroelectricaCoordinator(DataUpdateCoordinator):
                     self.api.get_usage_generation, uan, acc_no
                 ) or {"result": {"Data": {"objUsageGenerationResultSetTwo": []}}}
 
+                # --- Obținem POD-urile și datele de index ---
+                resp_pods = await self.hass.async_add_executor_job(
+                    self.api.get_pods, uan
+                ) or {}
+
+                pods_list = resp_pods.get("result", {}).get("Data", []) or []
+                resp_meter_counter_series = {}
+                resp_meter_read_history = {}
+                resp_previous_meter_read = {}
+
+                if pods_list:
+                    pod_info = pods_list[0]
+                    installation = pod_info.get("installation", "")
+                    pod_value = pod_info.get("pod", "")
+                    customer_no = pod_info.get("accountID", "")
+
+                    if installation and pod_value:
+                        resp_meter_counter_series = await self.hass.async_add_executor_job(
+                            self.api.get_meter_counter_series, uan, installation, pod_value
+                        ) or {}
+
+                        # Obținem serial number din counter series
+                        cs_data = resp_meter_counter_series.get("result", {}).get("Data", [])
+                        serial_number = cs_data[0].get("CounterSeries", "") if cs_data else ""
+
+                        if serial_number:
+                            resp_meter_read_history = await self.hass.async_add_executor_job(
+                                self.api.get_meter_read_history, uan, installation, pod_value, serial_number
+                            ) or {}
+
+                        resp_previous_meter_read = await self.hass.async_add_executor_job(
+                            self.api.get_previous_meter_read, uan, installation, pod_value, customer_no
+                        ) or {}
+
                 # Obținem anul curent
                 current_year = datetime.now().year
                 cutoff_year = current_year - 2  # ultimii doi ani
@@ -155,6 +189,10 @@ class HidroelectricaCoordinator(DataUpdateCoordinator):
                     "get_bill": resp_bill,
                     "get_billing_history_list": resp_billing_history,
                     "get_usage_generation": resp_usage_gen,
+                    "get_pods": resp_pods,
+                    "get_meter_counter_series": resp_meter_counter_series,
+                    "get_meter_read_history": resp_meter_read_history,
+                    "get_previous_meter_read": resp_previous_meter_read,
                 }
 
             self.data["accounts_data"] = accounts_data
