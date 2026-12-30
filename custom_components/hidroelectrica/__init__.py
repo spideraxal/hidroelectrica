@@ -1,49 +1,61 @@
-import logging
-from homeassistant.config_entries import ConfigEntry
+"""Integrarea Hidroelectrica România pentru Home Assistant."""
+
+from __future__ import annotations
+
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN
-from .coordinator import HidroelectricaCoordinator
+from .api import HidroelectricaClient
+from .const import CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL
+from .coordinator import HidroelectricaConfigEntry, HidroelectricaCoordinator
 
-_LOGGER = logging.getLogger(__name__)
-
-CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    _LOGGER.debug("Executăm async_setup pentru Hidroelectrica: nimic special de făcut aici.")
-    return True
+PLATFORMS = [Platform.SENSOR]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    _LOGGER.debug("Inițiem integrarea Hidroelectrica pentru entry: %s", entry.title)
-
-    # Asigurăm un dict global
-    if DOMAIN not in hass.data:
-        hass.data[DOMAIN] = {}
-
-    # 1. Creăm coordinator
-    coordinator = HidroelectricaCoordinator(hass, entry)
-
-    # 2. Salvăm coordinatorul
-    hass.data[DOMAIN][entry.entry_id] = {
-        "coordinator": coordinator
-    }
-
-    # 3. Facem primul refresh (blocant până când datele se obțin sau apare eroare)
+async def async_setup_entry(
+    hass: HomeAssistant, entry: HidroelectricaConfigEntry
+) -> bool:
+    """Configurează integrarea."""
+    client = HidroelectricaClient(
+        async_get_clientsession(hass),
+        entry.data[CONF_USERNAME],
+        entry.data[CONF_PASSWORD],
+    )
+    coordinator = HidroelectricaCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
 
-    # 4. Forward la platforma sensor
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
-
-    _LOGGER.debug("Hidroelectrica - Setup entry finalizat cu succes.")
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    _LOGGER.debug("Descărcăm entry-ul Hidroelectrica pentru entry_id: %s", entry.entry_id)
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["sensor"])
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
-    return unload_ok
+async def async_unload_entry(
+    hass: HomeAssistant, entry: HidroelectricaConfigEntry
+) -> bool:
+    """Descarcă integrarea."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: HidroelectricaConfigEntry
+) -> bool:
+    """Migrează intrările create de versiunile anterioare."""
+    if entry.version > 1:
+        return False
+
+    if entry.minor_version < 2:
+        # Până la 3.1.x intervalul din opțiuni era salvat, dar ignorat
+        data = dict(entry.data)
+        interval = data.pop(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
+        hass.config_entries.async_update_entry(
+            entry,
+            data=data,
+            options={
+                CONF_UPDATE_INTERVAL: int(
+                    entry.options.get(CONF_UPDATE_INTERVAL, interval)
+                )
+            },
+            minor_version=2,
+        )
+    return True

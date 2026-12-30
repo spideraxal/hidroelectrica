@@ -1,114 +1,234 @@
-"""
-Modul care definește clasa HidroelectricaAPI pentru apeluri la API-ul Hidroelectrica România.
+"""Client pentru API-ul Hidroelectrica România (iHidro)."""
 
-- Folosim requests (sincron).
-- Fiecare endpoint are propria metodă.
-- Stocăm datele brute din ValidateUserLogin + GetUserSetting pentru a le putea expune către coordinator.
-- Cu metoda login_if_needed(), evităm logarea repetată la fiecare refresh (dacă deja avem session_token).
-"""
+from __future__ import annotations
 
-import logging
-import requests
 import base64
-import json
-import urllib3
-from datetime import datetime
+from datetime import date, datetime
+import logging
+from typing import Any
+
+from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from .const import (
-    API_BASE_URL,
-    API_URL_GET_ID,
-    API_URL_VALIDATE_LOGIN,
-    API_URL_GET_USER_SETTING,
-    API_GET_MULTI_METER,
-    API_GET_MULTI_METER_READ_DATE,
-    API_URL_GET_BILL,
-    API_URL_GET_BILL_HISTORY,
-    API_URL_GET_USAGE_GENERATION,
-    API_URL_GET_PODS,
-    API_URL_GET_METER_COUNTER_SERIES,
-    API_URL_GET_METER_READ_HISTORY,
-    API_URL_GET_PREVIOUS_METER_READ,
+    URL_BILL,
+    URL_BILL_HISTORY,
+    URL_COUNTER_SERIES,
+    URL_GET_ID,
+    URL_PODS,
+    URL_PREVIOUS_READ,
+    URL_READ_HISTORY,
+    URL_USER_SETTING,
+    URL_VALIDATE_LOGIN,
 )
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 _LOGGER = logging.getLogger(__name__)
 
+_TIMEOUT = ClientTimeout(total=30)
 
-class HidroelectricaAPI:
-    def __init__(self, username: str, password: str):
+
+class HidroelectricaError(Exception):
+    """Eroare generică Hidroelectrica."""
+
+
+class HidroelectricaConnectionError(HidroelectricaError):
+    """Serverul nu poate fi contactat sau a răspuns neașteptat."""
+
+
+class HidroelectricaAuthError(HidroelectricaError):
+    """Utilizatorul sau parola nu sunt acceptate."""
+
+
+class _SessionExpired(HidroelectricaError):
+    """Serverul a răspuns cu 401."""
+
+
+class HidroelectricaClient:
+    """Client asincron; sesiunea serverului expiră după mai puțin de o oră."""
+
+    def __init__(self, session: ClientSession, username: str, password: str) -> None:
+        """Inițializare client."""
+        self._session = session
         self._username = username
         self._password = password
+        self._user_id = ""
+        self._headers: dict[str, str] | None = None
+        self._login_rows: list[dict[str, Any]] = []
 
-        self._user_id = None
-        self._session_token = None
-        self._auth_header = None
-        self._token_id = None
-        self._key = None
+    async def async_login(self) -> None:
+        """Autentificare: GetId, apoi ValidateUserLogin."""
+        self._headers = None
+        try:
+            result = await self._request(URL_GET_ID, {}, _headers("0"))
+            keys = result.get("Data") or {}
+            result = await self._request(
+                URL_VALIDATE_LOGIN,
+                self._login_payload(),
+                _headers("0", keys.get("key"), keys.get("tokenId")),
+            )
+        except _SessionExpired as err:
+            raise HidroelectricaConnectionError("Autentificare refuzată (401)") from err
 
-        self._utility_accounts = []
+        rows = _rows(result, "Table")
+        if not rows:
+            # O parolă greșită vine tot cu status 200, dar cu Status 0 și un mesaj
+            message = str(result.get("Message") or "Răspuns de autentificare gol")
+            if "parol" in message.lower():
+                raise HidroelectricaAuthError(message)
+            raise HidroelectricaConnectionError(message)
 
-        # Sesiune requests
-        self._session = requests.Session()
-        self._session.verify = False
+        self._login_rows = rows
+        self._user_id = str(rows[0].get("UserID") or "")
+        self._headers = _headers("1", self._user_id, rows[0].get("SessionToken"))
 
-        # Date brute reținute pentru coordinator:
-        # - rândurile din ValidateUserLogin (Table)
-        self._validate_user_login_rows = []  # list[dict]
-        # - tot JSON-ul brut primit la get_user_setting
-        self._raw_user_setting_data = {}      # dict complet
-
-    def login_if_needed(self) -> None:
-        """
-        Face login doar dacă _session_token e None.
-        Evităm logarea repetitivă la fiecare apel.
-        """
-        if self._session_token:
-            _LOGGER.debug("Avem deja session_token, deci nu mai refacem login.")
-            return
-
-        # Altfel, facem login complet
-        self.login()
-
-    def login(self) -> None:
-        """
-        Secvența clasică de autentificare la Hidroelectrica:
-          1. API_URL_GET_ID (key + token_id)
-          2. API_URL_VALIDATE_LOGIN (username/password)
-          3. get_user_setting => conturile
-        """
-        _LOGGER.debug("=== HIDRO: Începem login pentru user '%s'... ===", self._username)
-
-        # 1. GetId
-        resp_get_id = self._post_request(
-            API_URL_GET_ID,
-            payload={},
-            headers={
-                "SourceType": "0",
-                "Content-Type": "application/json",
-                "Host": "hidroelectrica-svc.smartcmobile.com",
-                "User-Agent": "okhttp/4.9.0",
-            },
-            descriere="Obținere ID utilizator (GetId)"
-        )
-        self._key = resp_get_id["result"]["Data"]["key"]
-        self._token_id = resp_get_id["result"]["Data"]["tokenId"]
-
-        _LOGGER.debug("Am obținut key=%s, token_id=%s", self._key, self._token_id)
-
-        # 2. Validate Login
-        auth = base64.b64encode(f"{self._key}:{self._token_id}".encode()).decode()
-        login_headers = {
-            "SourceType": "0",
-            "Content-Type": "application/json",
-            "Host": "hidroelectrica-svc.smartcmobile.com",
-            "User-Agent": "okhttp/4.9.0",
-            "Authorization": f"Basic {auth}"
+    async def async_get_accounts(self) -> dict[str, dict[str, Any]]:
+        """Conturile, indexate după UtilityAccountNumber."""
+        result = await self._post(URL_USER_SETTING, {"UserID": self._user_id})
+        logins = {
+            str(row["UtilityAccountNumber"]): row
+            for row in reversed(self._login_rows)
+            if row.get("UtilityAccountNumber")
         }
-        login_payload = {
+        accounts: dict[str, dict[str, Any]] = {}
+        for row in _rows(result, "Table1") + _rows(result, "Table2"):
+            uan = str(row.get("UtilityAccountNumber") or "")
+            if uan and row.get("AccountNumber") and uan not in accounts:
+                accounts[uan] = {"setting": row, "login": logins.get(uan, {})}
+        if not accounts:
+            # Un răspuns gol nu trebuie să treacă drept „contul nu mai există”
+            raise HidroelectricaConnectionError("Serverul nu a trimis niciun cont")
+        return accounts
+
+    async def async_get_bill(self, uan: str, account: str) -> dict[str, Any]:
+        """Soldul și scadența curente."""
+        return await self._post(
+            URL_BILL,
+            {
+                "LanguageCode": "RO",
+                "UserID": self._user_id,
+                "IsBillPDF": "0",
+                "UtilityAccountNumber": uan,
+                "AccountNumber": account,
+            },
+        )
+
+    async def async_get_bill_history(
+        self, uan: str, account: str, start: date, end: date
+    ) -> dict[str, Any]:
+        """Facturile și plățile din interval."""
+        return await self._post(
+            URL_BILL_HISTORY,
+            {
+                "LanguageCode": "RO",
+                "UserID": self._user_id,
+                "UtilityAccountNumber": uan,
+                "AccountNumber": account,
+                "FromDate": start.isoformat(),
+                "ToDate": end.isoformat(),
+            },
+        )
+
+    async def async_get_pod(self, uan: str) -> dict[str, Any]:
+        """Primul punct de livrare al contului."""
+        return _first(await self._post(URL_PODS, {"utilityAccountNumber": uan}))
+
+    async def async_get_counter_series(
+        self, uan: str, installation: str, pod: str
+    ) -> dict[str, Any]:
+        """Contorul montat la punctul de livrare."""
+        return _first(
+            await self._post(
+                URL_COUNTER_SERIES,
+                {
+                    "utilityAccountNumber": uan,
+                    "InstallationNumber": installation,
+                    "podValue": pod,
+                    "LanguageCode": "RO",
+                },
+            )
+        )
+
+    async def async_get_read_history(
+        self, uan: str, installation: str, pod: str, serial: str
+    ) -> list[dict[str, Any]]:
+        """Istoricul citirilor contorului."""
+        result = await self._post(
+            URL_READ_HISTORY,
+            {
+                "utilityAccountNumber": uan,
+                "podValue": pod,
+                "LanguageCode": "RO",
+                "InstallationNumber": installation,
+                "SerialNumber": serial,
+            },
+        )
+        return _dicts(result.get("Data"))
+
+    async def async_get_previous_read(
+        self, uan: str, installation: str, pod: str, customer: str
+    ) -> dict[str, Any]:
+        """Ultima citire facturată și datele distribuitorului."""
+        return _first(
+            await self._post(
+                URL_PREVIOUS_READ,
+                {
+                    "UtilityAccountNumber": uan,
+                    "InstallationNumber": installation,
+                    "podValue": pod,
+                    "LanguageCode": "RO",
+                    "UserID": int(self._user_id) if self._user_id.isdigit() else 0,
+                    "BasicValue": "",
+                    "CustomerNumber": customer,
+                    "Distributor": "",
+                },
+            )
+        )
+
+    async def _post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Cerere autentificată, cu cel mult o re-autentificare la 401."""
+        if self._headers is None:
+            await self.async_login()
+        try:
+            return await self._request(url, payload, self._headers)
+        except _SessionExpired:
+            _LOGGER.debug("Sesiune expirată, re-autentificare")
+        await self.async_login()
+        try:
+            return await self._request(url, payload, self._headers)
+        except _SessionExpired as err:
+            self._headers = None
+            raise HidroelectricaConnectionError(
+                f"{url} respinge sesiunea nouă (401)"
+            ) from err
+
+    async def _request(
+        self, url: str, payload: dict[str, Any], headers: dict[str, str] | None
+    ) -> dict[str, Any]:
+        """Execută un POST și returnează blocul `result`."""
+        try:
+            async with self._session.post(
+                url, json=payload, headers=headers, timeout=_TIMEOUT
+            ) as response:
+                if response.status == 401:
+                    raise _SessionExpired
+                if response.status != 200:
+                    raise HidroelectricaConnectionError(
+                        f"{url} a răspuns cu status {response.status}"
+                    )
+                data = await response.json(content_type=None)
+        except (ClientError, TimeoutError, ValueError) as err:
+            raise HidroelectricaConnectionError(
+                f"Eroare la accesarea {url}: {err or type(err).__name__}"
+            ) from err
+        result = data.get("result") if isinstance(data, dict) else None
+        return result if isinstance(result, dict) else {}
+
+    def _login_payload(self) -> dict[str, Any]:
+        """Câmpurile trimise de aplicația mobilă la autentificare."""
+        now = datetime.now().strftime("%m/%d/%Y %H:%M:%S")
+        return {
             "deviceType": "MobileApp",
             "OperatingSystem": "Android",
-            "UpdatedDate": datetime.now().strftime("%m/%d/%Y %H:%M:%S"),
+            "UpdatedDate": now,
             "Deviceid": "",
             "SessionCode": "",
             "LanguageCode": "RO",
@@ -117,342 +237,33 @@ class HidroelectricaAPI:
             "TFADeviceid": "",
             "OSVersion": 14,
             "TimeOffSet": "120",
-            "LUpdHideShow": datetime.now().strftime("%m/%d/%Y %H:%M:%S"),
-            "Browser": "NA"
-        }
-        resp_login = self._post_request(
-            API_URL_VALIDATE_LOGIN,
-            payload=login_payload,
-            headers=login_headers,
-            descriere="Autentificare (ValidateUserLogin)"
-        )
-
-        # 2.1. Citim rândurile din "Table"
-        self._validate_user_login_rows = resp_login["result"]["Data"].get("Table", [])
-        if not self._validate_user_login_rows:
-            raise Exception("Eroare: Lipsește 'Table' sau e gol în ValidateUserLogin.")
-
-        first_user_entry = self._validate_user_login_rows[0]
-        self._user_id = first_user_entry["UserID"]
-        self._session_token = first_user_entry["SessionToken"]
-
-        _LOGGER.debug("UserID=%s, SessionToken=%s", self._user_id, self._session_token)
-
-        encoded_auth = base64.b64encode(f"{self._user_id}:{self._session_token}".encode()).decode()
-        self._auth_header = {
-            "SourceType": "1",
-            "Content-Type": "application/json",
-            "Host": "hidroelectrica-svc.smartcmobile.com",
-            "User-Agent": "okhttp/4.9.0",
-            "Authorization": f"Basic {encoded_auth}"
+            "LUpdHideShow": now,
+            "Browser": "NA",
         }
 
-        # 3. get_user_setting => conturi
-        resp_userset = self._get_utility_accounts()  # stocăm și în self._utility_accounts
-        self._raw_user_setting_data = resp_userset   # tot JSON-ul brut
 
-        _LOGGER.debug(
-            "=== HIDRO: Login finalizat pentru '%s'. Identificate %d cod(uri) de încasare. ===",
-            self._username, len(self._utility_accounts)
-        )
-
-    def _get_utility_accounts(self):
-        """
-        Apel la GetUserSetting, returnează tot JSON-ul brut.
-        De asemenea, populăm self._utility_accounts cu conturile filtrate.
-        """
-        payload = {"UserID": self._user_id}
-        resp = self._post_request(
-            API_URL_GET_USER_SETTING,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="Setări Utilizator (GetUserSetting)"
-        )
-
-        data = resp["result"]["Data"]
-        accounts = []
-        if "Table1" in data and data["Table1"]:
-            accounts.extend(data["Table1"])
-        if "Table2" in data and data["Table2"]:
-            for entry in data["Table2"]:
-                if entry not in accounts:
-                    accounts.append(entry)
-
-        filtered = []
-        for acc in accounts:
-            if acc.get("UtilityAccountNumber"):
-                filtered.append(
-                    {
-                        "AccountNumber": acc.get("AccountNumber"),
-                        "UtilityAccountNumber": acc.get("UtilityAccountNumber"),
-                        "Address": acc.get("Address"),
-                        "IsDefaultAccount": acc.get("IsDefaultAccount"),
-                    }
-                )
-        self._utility_accounts = filtered
-        return resp
-
-    # ---------------------------------------------------------------------
-    # Metode "get_validate_user_login_data" & "get_raw_user_setting_data"
-    # ---------------------------------------------------------------------
-    def get_validate_user_login_data(self):
-        """
-        Returnează list[dict], conținutul integral al "Table" 
-        din ValidateUserLogin (resp_login).
-        """
-        return self._validate_user_login_rows
-
-    def get_raw_user_setting_data(self):
-        """
-        Returnează JSON-ul brut (dict) primit la GetUserSetting.
-        """
-        return self._raw_user_setting_data
-
-    def get_utility_accounts(self):
-        """
-        Returnează lista conturilor extrase deja (filtered).
-        """
-        return self._utility_accounts
-
-    def login_if_needed(self) -> None:
-        """
-        Face login doar dacă _session_token e None (sau considerăm expirat).
-        """
-        if self._session_token:
-            _LOGGER.debug("Avem deja session_token, nu mai refacem login.")
-            return
-        self.login()
-
-    def close(self):
-        """
-        Închide sesiunea requests (opțional).
-        """
-        self._session.close()
-        _LOGGER.debug("Sesiunea Hidroelectrica închisă.")
-
-    # ---------------------------------------------------------------------
-    #  Metode pentru restul endpoint-urilor 
-    # ---------------------------------------------------------------------
-    def get_multi_meter_details(self, utility_account_number, account_number):
-        payload = {
-            "MeterType": "E",
-            "UserID": self._user_id,
-            "UtilityAccountNumber": utility_account_number,
-            "AccountNumber": account_number
-        }
-        return self._post_request(
-            API_GET_MULTI_METER,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetMultiMeter (Detalii contor)"
-        )
+def _headers(source: str, user: Any = None, secret: Any = None) -> dict[str, str]:
+    """Anteturile cererii, opțional cu autentificare Basic."""
+    headers = {"SourceType": source, "User-Agent": "okhttp/4.9.0"}
+    if user is not None:
+        token = base64.b64encode(f"{user}:{secret}".encode()).decode()
+        headers["Authorization"] = f"Basic {token}"
+    return headers
 
 
-    def get_window_dates_enc(self, utility_account_number, account_number):
-        payload = {
-            "MeterType": "E",
-            "UserID": self._user_id,
-            "UtilityAccountNumber": utility_account_number,
-            "AccountNumber": account_number
-        }
-        return self._post_request(
-            API_GET_MULTI_METER_READ_DATE,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetWindowDatesENC (Fereastra citire)"
-        )
-
-    def get_current_bill(self, utility_account_number, account_number):
-        payload = {
-            "LanguageCode": "RO",
-            "UserID": self._user_id,
-            "IsBillPDF": "0",
-            "UtilityAccountNumber": utility_account_number,
-            "AccountNumber": account_number
-        }
-        return self._post_request(
-            API_URL_GET_BILL,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetBill (Factura curentă)"
-        )
-
-    def get_bill_history(self, utility_account_number, account_number, from_date, to_date):
-        payload = {
-            "LanguageCode": "RO",
-            "UserID": self._user_id,
-            "UtilityAccountNumber": utility_account_number,
-            "AccountNumber": account_number,
-            "FromDate": from_date,
-            "ToDate": to_date
-        }
-        return self._post_request(
-            API_URL_GET_BILL_HISTORY,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetBillingHistoryList (Istoric Facturi)"
-        )
-
-    def get_usage_generation(self, utility_account_number, account_number):
-        payload = {
-            "date": "",
-            "IsCSR": False,
-            "IsUSD": False,
-            "Mode": "M",
-            "HourlyType": "H",
-            "UsageType": "e",
-            "UsageOrGeneration": False,
-            "GroupId": 0,
-            "LanguageCode": "RO",
-            "Type": "D",
-            "MeterNumber": "",
-            "IsEnterpriseUser": False,
-            "SeasonType": 0,
-            "DateFromDaily": "",
-            "IsNetUsage": False,
-            "TimeOffset": "120",
-            "UserType": "Residential",
-            "DateToDaily": "",
-            "UtilityId": 0,
-            "IsLastTendays": False,
-            "UserID": self._user_id,
-            "UtilityAccountNumber": utility_account_number,
-            "AccountNumber": account_number
-        }
-        return self._post_request(
-            API_URL_GET_USAGE_GENERATION,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetUsageGeneration (Istoric consum/generare)"
-        )
-
-    def get_pods(self, utility_account_number):
-        """Obține lista de POD-uri (puncte de livrare) pentru un UAN."""
-        payload = {
-            "utilityAccountNumber": utility_account_number
-        }
-        return self._post_request(
-            API_URL_GET_PODS,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetPods (Puncte de livrare)"
-        )
-
-    def get_meter_counter_series(self, utility_account_number, installation, pod):
-        """Obține seria de index-uri (istoric citiri contor) pentru un POD."""
-        payload = {
-            "utilityAccountNumber": utility_account_number,
-            "InstallationNumber": installation,
-            "podValue": pod,
-            "LanguageCode": "RO"
-        }
-        return self._post_request(
-            API_URL_GET_METER_COUNTER_SERIES,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetMeterCounterSeries (Index contor)"
-        )
-
-    def get_meter_read_history(self, utility_account_number, installation, pod, serial_number):
-        """Obține istoricul detaliat al citirilor contorului."""
-        payload = {
-            "utilityAccountNumber": utility_account_number,
-            "podValue": pod,
-            "LanguageCode": "RO",
-            "InstallationNumber": installation,
-            "SerialNumber": serial_number
-        }
-        return self._post_request(
-            API_URL_GET_METER_READ_HISTORY,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetMeterReadHistory (Istoric citiri contor)"
-        )
-
-    def get_previous_meter_read(self, utility_account_number, installation, pod, customer_number):
-        """Obține ultima citire anterioară a contorului."""
-        payload = {
-            "UtilityAccountNumber": utility_account_number,
-            "InstallationNumber": installation,
-            "podValue": pod,
-            "LanguageCode": "RO",
-            "UserID": int(self._user_id) if self._user_id else 0,
-            "BasicValue": "",
-            "CustomerNumber": customer_number,
-            "Distributor": ""
-        }
-        return self._post_request(
-            API_URL_GET_PREVIOUS_METER_READ,
-            payload=payload,
-            headers=self._auth_header,
-            descriere="GetPreviousMeterRead (Citire anterioară contor)"
-        )
-
-    def _post_request(self, url, payload, headers, descriere="Fără descriere"):
-        """
-        Metodă internă care face un POST și returnează JSON-ul decodat.
-        Dacă primim 401, încercăm re-autentificare o dată și refacem cererea,
-        dar doar dacă UAN încă există în noile conturi.
-        """
-        _LOGGER.debug("=== Cerere POST către %s (%s) ===", url, descriere)
-
-        # 1. Prima încercare
-        response = self._session.post(url, json=payload, headers=headers, timeout=10)
-        if response.status_code == 401:
-            _LOGGER.warning("Am primit 401 la %s, încerc re-autentificare...", descriere)
-            # Invalidăm token-ul curent
-            self._session_token = None
-            # Apelăm login_if_needed(), care va seta un nou session_token
-            self.login_if_needed()
-
-            # Facem refresh la conturile după re-login
-            # (Poate userul actual nu mai are acces la UAN-ul cerut)
-            new_accounts = self.get_utility_accounts()  # reîncărcăm
-            # Observăm dacă payload-ul conține "UtilityAccountNumber" + "AccountNumber"
-            # (și vrei să verifici că există încă)
-            # => Presupunem că, la majoritatea endpoint-urilor, avem "UtilityAccountNumber" în payload
-            new_uan = payload.get("UtilityAccountNumber")
-            if new_uan:
-                # Vedem dacă UAN există în new_accounts
-                has_uan = any(a["UtilityAccountNumber"] == new_uan for a in new_accounts)
-                if not has_uan:
-                    # userul nu mai are acces la acest UAN => ridicăm excepție direct
-                    raise Exception(
-                        f"Userul nu mai are acces la UAN={new_uan}. "
-                        f"Re-login a reușit, dar contul nu mai figurează în get_utility_accounts()."
-                    )
-
-            # A doua încercare (retry)
-            response = self._session.post(url, json=payload, headers=self._auth_header, timeout=10)
-            # Adăugăm logger pentru debug.
-            _LOGGER.debug("Răspuns HTTP: %s, Conținut: %s", response.status_code, response.text)
-
-        # După eventualul retry, dacă tot nu e 200, ridicăm excepție
-        if response.status_code != 200:
-            raise Exception(f"Eroare la cererea {descriere}: {response.status_code}, {response.text}")
-
-        return response.json()
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    """Doar elementele de tip dict; null sau alt tip înseamnă listă goală."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
 
 
-if __name__ == "__main__":
-    """
-    Test local.
-    """
-    api = HidroelectricaAPI("nume_utilizator", "parola")
-    try:
-        # login_if_needed() => va apela login() doar dacă e necesar
-        api.login_if_needed()
-        conturi = api.get_utility_accounts()
-        print("Coduri de încasare:", conturi)
+def _first(result: dict[str, Any]) -> dict[str, Any]:
+    """Primul element din `Data`."""
+    return next(iter(_dicts(result.get("Data"))), {})
 
-        rows = api.get_validate_user_login_data()
-        print("Rânduri ValidateUserLogin:", rows)
 
-        raw_userset = api.get_raw_user_setting_data()
-        print("Raw userSetting:", json.dumps(raw_userset, indent=2))
-
-        # A doua oară, nu se mai face login
-        api.login_if_needed()
-
-    finally:
-        api.close()
+def _rows(result: dict[str, Any], table: str) -> list[dict[str, Any]]:
+    """Rândurile unui tabel din `Data`."""
+    data = result.get("Data")
+    return _dicts(data.get(table)) if isinstance(data, dict) else []

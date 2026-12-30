@@ -1,45 +1,47 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "title": "Hidroelectrica Configuration",
-                "description": "Enter your credentials for the Hidroelectrica account.",
-                "data": {
-                    "username": "Username",
-                    "password": "Password",
-                    "update_interval": "Update interval (seconds)"
-                }
-            }
-        },
-        "error": {
-            "auth_failed": "Authentication failed. Check your username and password.",
-            "connection_error": "Unable to connect to the Hidroelectrica server."
-        },
-        "abort": {
-            "already_configured": "This integration is already configured.",
-            "no_data": "No data was retrieved from the server."
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hidroelectrica setup",
+        "description": "Enter your iHidro account details.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Hidroelectrica",
+        "description": "The password for {username} is no longer accepted. Enter the current password.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "Change password",
+        "description": "Enter the current password for {username}.",
+        "data": {
+          "password": "Password"
+        }
+      }
     },
-    "entity": {
-        "sensor": {
-            "default": {
-                "name": "Hidroelectrica Sensor",
-                "state": {
-                    "on": "Online",
-                    "off": "Offline"
-                }
-            }
-        }
+    "error": {
+      "invalid_auth": "Sign-in failed. Check the username and password.",
+      "cannot_connect": "Could not reach the Hidroelectrica server. Try again later."
     },
-    "services": {
-        "reload": {
-            "name": "Reload Integration",
-            "description": "Reload the Hidroelectrica integration configuration."
-        }
-    },
-    "device_automation": {
-        "trigger_type": {
-            "update_successful": "Update successful"
-        }
+    "abort": {
+      "already_configured": "The account is already configured.",
+      "reauth_successful": "Signed in again successfully.",
+      "reconfigure_successful": "The password was updated."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Hidroelectrica options",
+        "data": {
+          "update_interval": "Update interval (seconds)"
+        }
+      }
+    }
+  }
 }

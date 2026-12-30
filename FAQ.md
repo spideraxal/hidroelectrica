@@ -4,7 +4,7 @@
 - [Cum să adaug integrarea în Home Assistant?](#cum-să-adaug-integrarea-în-home-assistant)
 - [Observ în loguri "Am primit 401". De ce?](#observ-în-loguri-am-primit-401-de-ce)
 - [De ce primesc o eroare 500 (Internal Server Error)?](#de-ce-primesc-o-eroare-500-internal-server-error)
-- [Indexul aduce valoarea 0. De ce?](#indexul-aduce-valoarea-0-de-ce)
+- [Indexul este necunoscut. De ce?](#indexul-este-necunoscut-de-ce)
 
 
 ## Cum să adaug integrarea în Home Assistant?
@@ -55,20 +55,7 @@ Pentru a reveni la începutul paginii, [apăsați aici](#top).
 
 
 **Răspuns:**  
-Aceasta este o situație complet normală. Mesajul "401 Unauthorized" apare atunci când sesiunea curentă expiră, iar integrarea încearcă să acceseze resurse fără a avea o sesiune validă. Orice sesiune are un timp limitat pentru a asigura securitatea și, atunci când expiră, integrarea inițiază automat o reautentificare.
-
-### De ce expiră sesiunea?
-- Expirarea sesiunii este o măsură standard de securitate implementată de server pentru a preveni utilizarea neautorizată a unei sesiuni vechi.
-- Nicio sesiune nu poate dura la infinit, iar durata este configurată pe server.
-
-### Este nevoie să fac ceva?
-- Nu. Integrarea gestionează automat procesul de reautentificare, astfel încât să nu fie necesară intervenția ta.
-- Dacă acest mesaj apare în mod frecvent, verifică următoarele:
-  1. Userul sau parola utilizate sunt corecte și actualizate.
-  2. Conexiunea la server este stabilă.
-  3. Serverul funcționează corect (poți verifica acest lucru cu alte metode, dacă este necesar).
-
-Acest comportament este normal și de așteptat, așa că, în general, nu este nevoie de nicio acțiune din partea ta.
+Mesajul apărea până la versiunea 3.1.0: sesiunea iHidro expiră în mai puțin de o oră, iar integrarea o refolosea la fiecare actualizare. De la versiunea 3.2.0 integrarea se autentifică la începutul fiecărei actualizări, deci mesajul nu mai apare.
 
 ---
 
@@ -93,69 +80,10 @@ Din păcate, eroarea 500 este o problemă pe care doar echipa care administreaz�
 
 ---
 
-## Indexul aduce valoarea 0. De ce?
+## Indexul este necunoscut. De ce?
 
 Pentru a reveni la începutul paginii, [apăsați aici](#top).
 
 
 **Răspuns:**  
-Faptul că indexul apare cu valoarea 0 este normal. În JSON-ul oferit de iHidro, nu există date asociate cu indexul curent decât atunci când perioada de transmitere este activă. Totuși, implementarea unei funcționalități care să afișeze indexul curent doar în cele 4 zile în care perioada de transmitere este activă nu ar avea sens. Din acest motiv, am decis să las indexul la valoarea 0 și, în schimb, să ofer alte informații relevante despre contor, precum:
-
-- Numărul dispozitivului,
-- Tipul contorului,
-- Data de început a următoarei perioade de citire,
-- Data de sfârșit a perioadei de citire.
-
-În cazul celor de la E.ON, indexul curent este mereu prezent, însă acest comportament nu reprezintă o problemă a integrării. Diferența constă în modul în care Hidroelectrica furnizează informațiile în API-ul lor, acesta fiind comportamentul standard.
-
-#### Exemple de răspunsuri API:
-
-##### Hidroelectrica:
-```json
-{
-    "version": "7.5.2",
-    "status_code": 200,
-    "responsestatus": 1,
-    "request_time": "2025-01-27 08:58:43 PM",
-    "response_time": "2025-01-27 08:58:43 PM",
-    "result": {
-        "MeterDetails": [
-            {
-                "MeterType": "E",
-                "MeterNumber": "30000000",
-                "IsAMI": false,
-                "Status": 1,
-                "Address": null
-            }
-        ]
-    }
-}
-```
-
-##### E.ON:
-```json
-{
-    "year": 2025,
-    "meters": [
-        {
-            "meterSeries": "00222225XXXXXXXXXX",
-            "indexes": [
-                {
-                    "indexType": "ME",
-                    "readings": [
-                        {
-                            "month": 1,
-                            "value": 952,
-                            "readingType": "01",
-                            "decimals": 0
-                        }
-                    ]
-                }
-            ]
-        }
-    ]
-}
-```
-**Concluzie:**
-
-Comportamentul în care indexul apare cu valoarea 0 este cauzat de modul în care Hidroelectrica furnizează informațiile în API-ul lor. Acesta nu este un defect al integrării, ci reflectă limitările datelor oferite. În schimb, sunt disponibile alte informații utile despre contor.
+Senzorul `Index curent` afișează cea mai recentă citire din istoricul contorului trimis de iHidro. Dacă serverul nu trimite niciun punct de livrare sau nicio citire pentru cont, starea este `unknown`. Valoarea se schimbă doar când apare o citire nouă, de obicei o dată pe lună.

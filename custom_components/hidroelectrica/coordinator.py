@@ -1,238 +1,153 @@
-"""
-Coordonator de date pentru integrarea Hidroelectrica România.
-"""
+"""Coordonator de date pentru integrarea Hidroelectrica România."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 import logging
-from datetime import datetime, timedelta
+from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .const import (
-    DOMAIN,
-    CONF_USERNAME,
-    CONF_PASSWORD,
-    CONF_UPDATE_INTERVAL,
+from .api import (
+    HidroelectricaAuthError,
+    HidroelectricaClient,
+    HidroelectricaConnectionError,
 )
-from .api import HidroelectricaAPI
+from .const import (
+    CONF_UPDATE_INTERVAL,
+    DEFAULT_UPDATE_INTERVAL,
+    DOMAIN,
+    RETRY_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-class HidroelectricaCoordinator(DataUpdateCoordinator):
-    """
-    Coordonatorul principal de date pentru Hidroelectrica.
-    Folosește HidroelectricaAPI (sincron) și rulează sub formă asincronă prin async_add_executor_job.
-    """
+type HidroelectricaConfigEntry = ConfigEntry[HidroelectricaCoordinator]
 
-    def __init__(self, hass: HomeAssistant, entry):
-        """
-        :param hass: Instanța principală Home Assistant
-        :param entry: ConfigEntry ce conține user, parola, update_interval
-        """
-        self.hass = hass
-        self.entry = entry
 
-        self.username = entry.data[CONF_USERNAME]
-        self.password = entry.data[CONF_PASSWORD]
-        self.update_interval_seconds = entry.data.get(CONF_UPDATE_INTERVAL, 3600)
+@dataclass(slots=True)
+class AccountData:
+    """Datele unui cont (cod de încasare)."""
 
-        # Instanțiem API-ul (login-ul îl facem ulterior, în _async_update_data)
-        self.api = HidroelectricaAPI(self.username, self.password)
+    login: dict[str, Any]
+    setting: dict[str, Any]
+    bill: dict[str, Any]
+    invoices: list[dict[str, Any]]
+    payments: dict[int, list[dict[str, Any]]]
+    pod: dict[str, Any] = field(default_factory=dict)
+    meter: dict[str, Any] = field(default_factory=dict)
+    previous_read: dict[str, Any] = field(default_factory=dict)
+    # Citirile, de la cea mai nouă la cea mai veche
+    readings: list[dict[str, Any]] = field(default_factory=list)
 
+
+class HidroelectricaCoordinator(DataUpdateCoordinator[dict[str, AccountData]]):
+    """Citește periodic datele tuturor conturilor."""
+
+    config_entry: HidroelectricaConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: HidroelectricaConfigEntry,
+        client: HidroelectricaClient,
+    ) -> None:
+        """Inițializare coordonator."""
+        self._normal_interval = timedelta(
+            seconds=int(entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL))
+        )
         super().__init__(
             hass,
             _LOGGER,
-            name=f"{DOMAIN}_coordinator",
-            update_interval=timedelta(seconds=self.update_interval_seconds),
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=self._normal_interval,
+        )
+        self._client = client
+
+    async def _async_update_data(self) -> dict[str, AccountData]:
+        """Citește toate datele; la erori de conexiune reîncearcă mai repede."""
+        try:
+            # Sesiunea nu supraviețuiește până la următoarea actualizare
+            await self._client.async_login()
+            data = {
+                uan: await self._async_get_account(uan, account)
+                for uan, account in (await self._client.async_get_accounts()).items()
+            }
+        except HidroelectricaAuthError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except HidroelectricaConnectionError as err:
+            self.update_interval = min(
+                self._normal_interval, timedelta(seconds=RETRY_INTERVAL)
+            )
+            raise UpdateFailed(str(err)) from err
+
+        self.update_interval = self._normal_interval
+        return data
+
+    async def _async_get_account(
+        self, uan: str, account: dict[str, Any]
+    ) -> AccountData:
+        """Citește facturile, plățile și indexul unui cont."""
+        client = self._client
+        number = account["setting"]["AccountNumber"]
+        today = dt_util.now().date()
+        # De la 1 ianuarie, ca arhiva unui an să nu piardă luni pe parcurs
+        history = await client.async_get_bill_history(
+            uan, number, date(today.year - 2, 1, 1), today
+        )
+        payments: dict[int, list[dict[str, Any]]] = {}
+        for payment in history.get("objBillingPaymentHistoryEntity") or []:
+            if paid := parse_date(payment.get("paymentDate")):
+                payments.setdefault(paid.year, []).append(payment)
+
+        data = AccountData(
+            login=account["login"],
+            setting=account["setting"],
+            bill=await client.async_get_bill(uan, number),
+            invoices=history.get("objBillingHistoryEntity") or [],
+            payments=payments,
+            pod=await client.async_get_pod(uan),
         )
 
-        # Structură inițială goală
-        self.data = {
-            "utility_accounts": [],
-            "accounts_data": {}
-        }
+        installation, pod = data.pod.get("installation"), data.pod.get("pod")
+        if installation and pod:
+            data.meter = await client.async_get_counter_series(uan, installation, pod)
+            if serial := data.meter.get("CounterSeries"):
+                # Serverul a schimbat deja o dată ordinea citirilor
+                data.readings = sorted(
+                    await client.async_get_read_history(uan, installation, pod, serial),
+                    key=lambda item: (
+                        parse_date(item.get("Date")) or date.min,
+                        parse_number(item.get("Index")) or 0,
+                    ),
+                    reverse=True,
+                )
+            data.previous_read = await client.async_get_previous_read(
+                uan, installation, pod, data.pod.get("accountID", "")
+            )
+        return data
 
-    async def _async_update_data(self):
-        """
-        Metoda apelată de DataUpdateCoordinator la fiecare refresh.
-        Aici colectăm datele de la HidroelectricaAPI pentru fiecare cont.
-        Dacă aveam deja un _session_token valid, login() nu se va relansa.
-        """
-        try:
-            _LOGGER.debug("=== HIDRO: Începem procesul de actualizare a datelor... ===")
 
-            # 1. Login doar dacă nu avem deja session_token (metodă nouă în api.py)
-            await self.hass.async_add_executor_job(self.api.login_if_needed)
+def parse_date(value: Any) -> date | None:
+    """Citește o dată dd/MM/yyyy."""
+    try:
+        return datetime.strptime(str(value), "%d/%m/%Y").date()
+    except ValueError:
+        return None
 
-            # 2. Obținem lista de conturi (coduri de încasare) => utility_accounts
-            utility_accounts = self.api.get_utility_accounts() or []
-            self.data["utility_accounts"] = utility_accounts
 
-            # 2.1 Obținem datele brute din ValidateUserLogin (toate rândurile) 
-            #     și din GetUserSetting (raw).
-            validate_user_login_rows = self.api.get_validate_user_login_data() or []
-            raw_user_setting_data = self.api.get_raw_user_setting_data() or {}
-
-            # Mapăm sub-dicționare => UAN -> row
-            user_setting_map = self._map_user_setting_rows_by_uan(raw_user_setting_data)
-            validate_login_map = self._map_validate_login_rows_by_uan(validate_user_login_rows)
-
-            accounts_data = {}
-
-            # 3. Pentru fiecare cont, apelăm restul endpoint-urilor
-            for acc_info in utility_accounts:
-                uan = acc_info.get("UtilityAccountNumber")  
-                acc_no = acc_info.get("AccountNumber")      
-
-                if not uan or not acc_no:
-                    _LOGGER.warning(
-                        "Date cont incomplete: %s (lipsă UAN/AccountNumber?). Sărim peste...",
-                        acc_info
-                    )
-                    continue
-
-                _LOGGER.debug("=== HIDRO: Extragem date pt UAN=%s, AccountNumber=%s ===", uan, acc_no)
-
-                # 3.1 ValidateUserLogin - rândul pentru acest cont
-                resp_validate_login = validate_login_map.get(uan, {})
-
-                # 3.2 GetUserSetting - rândul pentru acest cont
-                resp_user_setting = user_setting_map.get(uan, {})
-
-                # 3.3 Apele endpoint-urilor sincrone
-                resp_multi_meter = await self.hass.async_add_executor_job(
-                    self.api.get_multi_meter_details, uan, acc_no
-                ) or {}
-
-                resp_window_dates = await self.hass.async_add_executor_job(
-                    self.api.get_window_dates_enc, uan, acc_no
-                ) or {}
-
-                resp_bill = await self.hass.async_add_executor_job(
-                    self.api.get_current_bill, uan, acc_no
-                ) or {}
-
-                # Calculăm intervalul de date dinamic
-                end_date = datetime.now()  # Data curentă
-                start_date = end_date - timedelta(days=2 * 365)  # Cu aproximativ doi ani în urmă
-
-                start_date_str = start_date.strftime("%Y-%m-%d")  # Formatare: "YYYY-MM-DD"
-                end_date_str = end_date.strftime("%Y-%m-%d")      # Formatare: "YYYY-MM-DD"
-
-                # Istoric facturi
-                resp_billing_history = await self.hass.async_add_executor_job(
-                    self.api.get_bill_history, uan, acc_no, start_date_str, end_date_str
-                ) or {}
-
-                resp_usage_gen = await self.hass.async_add_executor_job(
-                    self.api.get_usage_generation, uan, acc_no
-                ) or {"result": {"Data": {"objUsageGenerationResultSetTwo": []}}}
-
-                # --- Obținem POD-urile și datele de index ---
-                resp_pods = await self.hass.async_add_executor_job(
-                    self.api.get_pods, uan
-                ) or {}
-
-                pods_list = resp_pods.get("result", {}).get("Data", []) or []
-                resp_meter_counter_series = {}
-                resp_meter_read_history = {}
-                resp_previous_meter_read = {}
-
-                if pods_list:
-                    pod_info = pods_list[0]
-                    installation = pod_info.get("installation", "")
-                    pod_value = pod_info.get("pod", "")
-                    customer_no = pod_info.get("accountID", "")
-
-                    if installation and pod_value:
-                        resp_meter_counter_series = await self.hass.async_add_executor_job(
-                            self.api.get_meter_counter_series, uan, installation, pod_value
-                        ) or {}
-
-                        # Obținem serial number din counter series
-                        cs_data = resp_meter_counter_series.get("result", {}).get("Data", [])
-                        serial_number = cs_data[0].get("CounterSeries", "") if cs_data else ""
-
-                        if serial_number:
-                            resp_meter_read_history = await self.hass.async_add_executor_job(
-                                self.api.get_meter_read_history, uan, installation, pod_value, serial_number
-                            ) or {}
-
-                        resp_previous_meter_read = await self.hass.async_add_executor_job(
-                            self.api.get_previous_meter_read, uan, installation, pod_value, customer_no
-                        ) or {}
-
-                # Obținem anul curent
-                current_year = datetime.now().year
-                cutoff_year = current_year - 2  # ultimii doi ani
-
-                # Navigăm în structura JSON
-                gen_data = resp_usage_gen.get("result", {}).get("Data", {})
-                gen_list = gen_data.get("objUsageGenerationResultSetTwo", []) or []
-
-                # Construim o listă filtrată, reținând doar item-urile cu Year >= cutoff_year
-                filtered_list = []
-                for entry in gen_list:
-                    entry_year = entry.get("Year", 0)
-                    if entry_year >= cutoff_year:
-                        filtered_list.append(entry)
-
-                # Punem lista filtrată înapoi
-                resp_usage_gen["result"]["Data"]["objUsageGenerationResultSetTwo"] = filtered_list
-
-                # 3.4 Stocăm totul într-un sub-dicționar
-                accounts_data[uan] = {
-                    "validate_user_login": resp_validate_login,
-                    "get_user_setting": resp_user_setting,
-                    "get_multi_meter": resp_multi_meter,
-                    "get_window_dates_enc": resp_window_dates,
-                    "get_bill": resp_bill,
-                    "get_billing_history_list": resp_billing_history,
-                    "get_usage_generation": resp_usage_gen,
-                    "get_pods": resp_pods,
-                    "get_meter_counter_series": resp_meter_counter_series,
-                    "get_meter_read_history": resp_meter_read_history,
-                    "get_previous_meter_read": resp_previous_meter_read,
-                }
-
-            self.data["accounts_data"] = accounts_data
-            _LOGGER.debug("=== HIDRO: Actualizare finalizată cu succes. ===")
-
-            return self.data
-
-        except Exception as err:
-            _LOGGER.error("Eroare la actualizarea datelor Hidroelectrica: %s", err)
-            raise UpdateFailed(f"Update error: {err}")
-
-    def _map_user_setting_rows_by_uan(self, raw_user_setting_data):
-        """
-        Transformă datele brute din GetUserSetting (Table1, Table2)
-        într-un dict: { <UtilityAccountNumber>: <rând> }
-        """
-        if not raw_user_setting_data:
-            return {}
-
-        result_data = raw_user_setting_data.get("result", {}).get("Data", {})
-        table1 = result_data.get("Table1", [])
-        table2 = result_data.get("Table2", [])
-
-        combined = table1 + table2
-
-        user_setting_map = {}
-        for row in combined:
-            uan = row.get("UtilityAccountNumber")
-            if uan and uan not in user_setting_map:
-                user_setting_map[uan] = row
-        return user_setting_map
-
-    def _map_validate_login_rows_by_uan(self, validate_user_login_rows):
-        """
-        Transformă list[dict] (din ValidateUserLogin -> "Table") într-un dict:
-        { <UtilityAccountNumber>: <rând> }
-        """
-        v_map = {}
-        for row in validate_user_login_rows:
-            uan = row.get("UtilityAccountNumber")
-            if uan and uan not in v_map:
-                v_map[uan] = row
-        return v_map
+def parse_number(value: Any) -> float | None:
+    """Citește un număr în format românesc ("1.580,10") sau simplu ("1580.10")."""
+    text = str(value).strip()
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    try:
+        return float(text)
+    except ValueError:
+        return None

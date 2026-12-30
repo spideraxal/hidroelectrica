@@ -1,45 +1,47 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "title": "Hidroelectrica-Konfiguration",
-                "description": "Geben Sie Ihre Anmeldedaten für das Hidroelectrica-Konto ein.",
-                "data": {
-                    "username": "Benutzername",
-                    "password": "Passwort",
-                    "update_interval": "Aktualisierungsintervall (Sekunden)"
-                }
-            }
-        },
-        "error": {
-            "auth_failed": "Authentifizierung fehlgeschlagen. Überprüfen Sie Ihren Benutzernamen und Ihr Passwort.",
-            "connection_error": "Verbindung zum Hidroelectrica-Server konnte nicht hergestellt werden."
-        },
-        "abort": {
-            "already_configured": "Diese Integration ist bereits konfiguriert.",
-            "no_data": "Es wurden keine Daten vom Server abgerufen."
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hidroelectrica einrichten",
+        "description": "Gib die Zugangsdaten deines iHidro-Kontos ein.",
+        "data": {
+          "username": "Benutzername",
+          "password": "Passwort"
         }
+      },
+      "reauth_confirm": {
+        "title": "Bei Hidroelectrica anmelden",
+        "description": "Das Passwort für {username} wird nicht mehr akzeptiert. Gib das aktuelle Passwort ein.",
+        "data": {
+          "password": "Passwort"
+        }
+      },
+      "reconfigure": {
+        "title": "Passwort ändern",
+        "description": "Gib das aktuelle Passwort für {username} ein.",
+        "data": {
+          "password": "Passwort"
+        }
+      }
     },
-    "entity": {
-        "sensor": {
-            "default": {
-                "name": "Hidroelectrica-Sensor",
-                "state": {
-                    "active": "Aktiv",
-                    "inactive": "Inaktiv"
-                }
-            }
-        }
+    "error": {
+      "invalid_auth": "Anmeldung fehlgeschlagen. Prüfe Benutzername und Passwort.",
+      "cannot_connect": "Der Hidroelectrica-Server ist nicht erreichbar. Versuche es später erneut."
     },
-    "services": {
-        "reload": {
-            "name": "Integration neu laden",
-            "description": "Laden Sie die Konfiguration der Hidroelectrica-Integration neu."
-        }
-    },
-    "device_automation": {
-        "trigger_type": {
-            "update_successful": "Aktualisierung erfolgreich"
-        }
+    "abort": {
+      "already_configured": "Das Konto ist bereits eingerichtet.",
+      "reauth_successful": "Erneute Anmeldung erfolgreich.",
+      "reconfigure_successful": "Das Passwort wurde aktualisiert."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Hidroelectrica-Optionen",
+        "data": {
+          "update_interval": "Aktualisierungsintervall (Sekunden)"
+        }
+      }
+    }
+  }
 }

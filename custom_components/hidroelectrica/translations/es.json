@@ -1,45 +1,47 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "title": "Configuración de Hidroelectrica",
-                "description": "Ingrese sus credenciales para la cuenta de Hidroelectrica.",
-                "data": {
-                    "username": "Usuario",
-                    "password": "Contraseña",
-                    "update_interval": "Intervalo de actualización (segundos)"
-                }
-            }
-        },
-        "error": {
-            "auth_failed": "La autenticación falló. Verifique su usuario y contraseña.",
-            "connection_error": "No se pudo conectar al servidor de Hidroelectrica."
-        },
-        "abort": {
-            "already_configured": "Esta integración ya está configurada.",
-            "no_data": "No se recuperaron datos del servidor."
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurar Hidroelectrica",
+        "description": "Introduce los datos de tu cuenta iHidro.",
+        "data": {
+          "username": "Usuario",
+          "password": "Contraseña"
         }
+      },
+      "reauth_confirm": {
+        "title": "Iniciar sesión en Hidroelectrica",
+        "description": "La contraseña de {username} ya no es válida. Introduce la contraseña actual.",
+        "data": {
+          "password": "Contraseña"
+        }
+      },
+      "reconfigure": {
+        "title": "Cambiar contraseña",
+        "description": "Introduce la contraseña actual de {username}.",
+        "data": {
+          "password": "Contraseña"
+        }
+      }
     },
-    "entity": {
-        "sensor": {
-            "default": {
-                "name": "Sensor de Hidroelectrica",
-                "state": {
-                    "active": "Activo",
-                    "inactive": "Inactivo"
-                }
-            }
-        }
+    "error": {
+      "invalid_auth": "Error de inicio de sesión. Comprueba el usuario y la contraseña.",
+      "cannot_connect": "No se pudo contactar con el servidor de Hidroelectrica. Inténtalo más tarde."
     },
-    "services": {
-        "reload": {
-            "name": "Recargar integración",
-            "description": "Recarga la configuración de la integración de Hidroelectrica."
-        }
-    },
-    "device_automation": {
-        "trigger_type": {
-            "update_successful": "Actualización exitosa"
-        }
+    "abort": {
+      "already_configured": "La cuenta ya está configurada.",
+      "reauth_successful": "Sesión iniciada de nuevo correctamente.",
+      "reconfigure_successful": "La contraseña se ha actualizado."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opciones de Hidroelectrica",
+        "data": {
+          "update_interval": "Intervalo de actualización (segundos)"
+        }
+      }
+    }
+  }
 }

@@ -1,45 +1,47 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "title": "Configurare Hidroelectrica",
-                "description": "Introduceți datele de autentificare pentru contul Hidroelectrica.",
-                "data": {
-                    "username": "Nume utilizator",
-                    "password": "Parolă",
-                    "update_interval": "Interval actualizare (secunde)"
-                }
-            }
-        },
-        "error": {
-            "auth_failed": "Autentificare eșuată. Verificați numele de utilizator și parola.",
-            "connection_error": "Nu s-a putut realiza conexiunea la serverul Hidroelectrica."
-        },
-        "abort": {
-            "already_configured": "Această integrare este deja configurată.",
-            "no_data": "Nu au fost obținute date de la server."
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurare Hidroelectrica",
+        "description": "Introdu datele contului iHidro.",
+        "data": {
+          "username": "Utilizator",
+          "password": "Parolă"
         }
+      },
+      "reauth_confirm": {
+        "title": "Autentificare Hidroelectrica",
+        "description": "Parola pentru {username} nu mai este acceptată. Introdu parola actuală.",
+        "data": {
+          "password": "Parolă"
+        }
+      },
+      "reconfigure": {
+        "title": "Schimbă parola",
+        "description": "Introdu parola actuală pentru {username}.",
+        "data": {
+          "password": "Parolă"
+        }
+      }
     },
-    "entity": {
-        "sensor": {
-            "default": {
-                "name": "Hidroelectrica Sensor",
-                "state": {
-                    "active": "Activ",
-                    "inactive": "Inactiv"
-                }
-            }
-        }
+    "error": {
+      "invalid_auth": "Autentificare eșuată. Verifică utilizatorul și parola.",
+      "cannot_connect": "Nu s-a putut contacta serverul Hidroelectrica. Încearcă din nou mai târziu."
     },
-    "services": {
-        "reload": {
-            "name": "Reîncarcă integrarea",
-            "description": "Reîncarcă configurația integrării Hidroelectrica."
-        }
-    },
-    "device_automation": {
-        "trigger_type": {
-            "update_successful": "Actualizare reușită"
-        }
+    "abort": {
+      "already_configured": "Contul este deja configurat.",
+      "reauth_successful": "Re-autentificare reușită.",
+      "reconfigure_successful": "Parola a fost actualizată."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opțiuni Hidroelectrica",
+        "data": {
+          "update_interval": "Interval de actualizare (secunde)"
+        }
+      }
+    }
+  }
 }

@@ -48,8 +48,15 @@ Această integrare pentru Home Assistant oferă **monitorizare completă** a dat
   - **🔍 Detalii despre solduri restante**:
       - Afișează dacă există facturi restante și data scadenței.
   - **📊 Atribute disponibile**:
-      - Plată restantă (ex. "259.12 lei, depășită cu 1 zi")
+      - Plată restantă (ex. "Datorie de 200,40 lei (scadentă 04/01/2027)")
       - Total neachitat
+      - Ultima factură emisă, tipul și scadența ei
+
+### Senzor `Sold de plată`:
+  - **💰 Soldul ca număr (RON)**:
+      - Suma neachitată, inclusiv înainte de scadență. Potrivit pentru condiții numerice și grafice.
+  - **📊 Atribute disponibile**:
+      - Scadență
 
 ### Senzor `Arhivă`:
   - **📚 Date istorice**:
@@ -71,7 +78,13 @@ Această integrare pentru Home Assistant oferă **monitorizare completă** a dat
 2. Introdu datele contului Hidroelectrica:
    - **Nume utilizator**: username-ul contului tău Hidroelectrica.
    - **Parolă**: parola asociată contului tău.
-3. Specifică intervalul de actualizare (implicit: 3600 secunde).
+
+Datele sunt verificate la server înainte de salvare.
+
+- **Intervalul de actualizare** (implicit 3600 secunde) se schimbă din **Configurare**.
+- **Parola** se schimbă din meniul **⋮ > Reconfigurare**. Dacă nu mai este acceptată, Home Assistant cere automat parola nouă.
+
+Necesită Home Assistant 2025.8 sau mai nou.
 
 ---
 
@@ -108,7 +121,7 @@ action:
   - service: notify.mobile_app_your_phone
     data:
       title: "Factură Restantă Detectată! ⚡"
-      message: "Aveți o factură restantă în valoare de {{ states('sensor.hidroelectrica_factura_restanta_XXXXXXXX') }}."
+      message: "Aveți o factură restantă în valoare de {{ state_attr('sensor.hidroelectrica_factura_restanta_XXXXXXXX', 'Total neachitat') }}."
 mode: single
 ```
 
@@ -123,7 +136,7 @@ entities:
     name: Date Utilizator
   - entity: sensor.hidroelectrica_factura_restanta_XXXXXXXX
     name: Factură Restantă
-  - entity: sensor.hidroelectrica_factura_restanta_XXXXXXXX
+  - entity: sensor.hidroelectrica_arhiva_plati_XXXXXXXX_2026
     name: Istoric Facturi Achitate
 ```
 

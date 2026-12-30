@@ -1,171 +1,176 @@
-"""
-Flux de configurare pentru integrarea Hidroelectrica România.
-"""
+"""Fluxul de configurare pentru integrarea Hidroelectrica România."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 import logging
+from typing import Any
+
 import voluptuous as vol
 
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+    OptionsFlowWithReload,
+)
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
-# Importăm constantele noastre
+from .api import (
+    HidroelectricaAuthError,
+    HidroelectricaClient,
+    HidroelectricaConnectionError,
+)
 from .const import (
-    DOMAIN,
-    CONF_USERNAME,
-    CONF_PASSWORD,
     CONF_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL,
-    MIN_UPDATE_INTERVAL,
+    DOMAIN,
     MAX_UPDATE_INTERVAL,
+    MIN_UPDATE_INTERVAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
+_PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
-class HidroelectricaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """
-    Clasa principală de flux de configurare pentru Hidroelectrica.
-    Aceasta este punctul de intrare când utilizatorul adaugă integrarea din UI.
-    """
-
-    VERSION = 1  # Versiunea fluxului de configurare
-
-    def __init__(self):
-        """
-        Constructor simplu. Dacă avem nevoie de variabile temporare,
-        le definim aici.
-        """
-        self._errors = {}
-
-    async def async_step_user(self, user_input=None):
-        """
-        Primul pas din config flow. Solicită user și parola, precum și update interval.
-        
-        :param user_input: Datele introduse de utilizator (dicționar)
-        :return: Un dicționar care descrie ce afișează Home Assistant (form, create entry etc.)
-        """
-        self._errors = {}
-
-        # Dacă avem user_input, înseamnă că user-ul a completat formularul
-        if user_input is not None:
-            # Validăm datele introduse (extrem de simplu aici, doar logăm)
-            username = user_input.get(CONF_USERNAME)
-            password = user_input.get(CONF_PASSWORD)
-            update_interval = user_input.get(CONF_UPDATE_INTERVAL)
-
-            _LOGGER.debug(
-                "Utilizator a introdus: user=%s, parola=(ascuns), update_interval=%s",
-                username,
-                update_interval,
+ACCOUNT_SCHEMA = vol.Schema(
+    {vol.Required(CONF_USERNAME): str, vol.Required(CONF_PASSWORD): _PASSWORD}
+)
+PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): _PASSWORD})
+OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Required(
+            CONF_UPDATE_INTERVAL, default=DEFAULT_UPDATE_INTERVAL
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_UPDATE_INTERVAL,
+                max=MAX_UPDATE_INTERVAL,
+                step=1,
+                unit_of_measurement="s",
+                mode=NumberSelectorMode.BOX,
             )
+        )
+    }
+)
 
-            # Exemplu de pseudo-verificare (în mod real, am putea chema direct API-ul)
-            if not username or not password:
-                self._errors["base"] = "invalid_auth"
-            else:
-                # Totul pare OK, creăm intrarea
+
+class HidroelectricaConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Gestionarea fluxului de configurare."""
+
+    VERSION = 1
+    MINOR_VERSION = 2
+
+    async def _async_validate(self, username: str, password: str) -> dict[str, str]:
+        """Încearcă autentificarea; returnează erorile pentru formular."""
+        client = HidroelectricaClient(
+            async_get_clientsession(self.hass), username, password
+        )
+        try:
+            await client.async_login()
+        except HidroelectricaAuthError:
+            return {"base": "invalid_auth"}
+        except HidroelectricaConnectionError as err:
+            _LOGGER.debug("Validare eșuată: %s", err)
+            return {"base": "cannot_connect"}
+        return {}
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Contul iHidro."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            username = user_input[CONF_USERNAME]
+            self._async_abort_entries_match({CONF_USERNAME: username})
+            errors = await self._async_validate(username, user_input[CONF_PASSWORD])
+            if not errors:
                 return self.async_create_entry(
                     title=f"Hidroelectrica ({username})",
-                    data=user_input
+                    data=user_input,
+                    options={CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL},
                 )
-
-        # Dacă nu avem user_input, sau avem erori de validare,
-        # construim schema de formular
-        return self._show_config_form(user_input)
-
-    def _show_config_form(self, user_input):
-        """
-        Afișează formularul inițial de configurare.
-
-        :param user_input: Datele reintroduse de utilizator (dacă există erori)
-        :return: Configurația ecranului de form
-        """
-        if not user_input:
-            user_input = {
-                CONF_USERNAME: "",
-                CONF_PASSWORD: "",
-                CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL
-            }
-
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_USERNAME, default=user_input[CONF_USERNAME]): str,
-                vol.Required(CONF_PASSWORD, default=user_input[CONF_PASSWORD]): str,
-                vol.Required(
-                    CONF_UPDATE_INTERVAL,
-                    default=user_input[CONF_UPDATE_INTERVAL],
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
-                ),
-            }
-        )
-
         return self.async_show_form(
             step_id="user",
-            data_schema=schema,
-            errors=self._errors,
+            data_schema=self.add_suggested_values_to_schema(
+                ACCOUNT_SCHEMA,
+                {CONF_USERNAME: (user_input or {}).get(CONF_USERNAME)},
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Pornit automat când parola nu mai este acceptată."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Cere parola nouă."""
+        return await self._async_step_password(
+            "reauth_confirm", self._get_reauth_entry(), user_input
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Schimbarea parolei la cererea utilizatorului."""
+        return await self._async_step_password(
+            "reconfigure", self._get_reconfigure_entry(), user_input
+        )
+
+    async def _async_step_password(
+        self, step_id: str, entry: ConfigEntry, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Formularul de parolă pentru un cont existent."""
+        errors: dict[str, str] = {}
+        username = entry.data[CONF_USERNAME]
+        if user_input is not None:
+            errors = await self._async_validate(username, user_input[CONF_PASSWORD])
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates=user_input
+                )
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=PASSWORD_SCHEMA,
+            description_placeholders={"username": username},
+            errors=errors,
         )
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
-        """
-        Metodă statică ce leagă acest config flow de un flux de opțiuni 
-        (pentru a modifica setările ulterior).
-        """
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Returnează fluxul de opțiuni."""
         return HidroelectricaOptionsFlow()
 
 
-class HidroelectricaOptionsFlow(config_entries.OptionsFlow):
-    """
-    Clasa care definește fluxul de opțiuni. 
-    Aici, utilizatorul poate schimba update_interval după prima configurare.
-    """
+class HidroelectricaOptionsFlow(OptionsFlowWithReload):
+    """Opțiuni; integrarea se reîncarcă automat după salvare."""
 
-    def __init__(self):
-        """
-        Constructor ce primește config_entry, pentru a ști ce date avem deja.
-        """
-        self._errors = {}
-
-    async def async_step_init(self, user_input=None):
-        """
-        Pasul inițial pentru opțiuni. Ar putea exista mai mulți pași, 
-        dar aici avem doar unul simplu.
-        """
-        self._errors = {}
-
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Intervalul de actualizare."""
         if user_input is not None:
-            # Validăm datele
-            update_interval = user_input.get(CONF_UPDATE_INTERVAL)
-            _LOGGER.debug("Utilizator a modificat update_interval la: %s", update_interval)
-
-            # Putem adăuga validări suplimentare dacă dorim
-            return self.async_create_entry(title="", data=user_input)
-
-        # Preluăm datele curente din config_entry, dacă există
-        current_interval = self.config_entry.options.get(
-            CONF_UPDATE_INTERVAL,
-            self.config_entry.data.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
-        )
-        
-        # Construim schema
-        # Folosim "selector" pentru a oferi o experiență mai modernă de selectare a intervalului
-        # în UI, dar se poate folosi și vol.Schema la fel ca mai sus.
+            return self.async_create_entry(
+                data={CONF_UPDATE_INTERVAL: int(user_input[CONF_UPDATE_INTERVAL])}
+            )
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_UPDATE_INTERVAL,
-                        default=current_interval
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
-                    )
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_SCHEMA, self.config_entry.options
             ),
-            errors=self._errors
         )
