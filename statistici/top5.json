@@ -1,75 +1,37 @@
 {
-  "generat_la": "2026-03-06T03:09:48.250Z",
+  "generat_la": "2026-12-30T23:10:52.228Z",
   "top": [
     {
-      "tag": "2.3.0",
-      "nume": "2.3.0",
+      "tag": "v3.3.0",
+      "nume": "v3.3.0",
       "prerelease": false,
-      "publicat_la": "2025-01-15T07:28:04Z",
-      "descarcari": 189,
-      "assets": [
-        {
-          "nume": "hidroelectrica.zip",
-          "descarcari": 189,
-          "url": "https://github.com/cnecrea/hidroelectrica/releases/download/2.3.0/hidroelectrica.zip"
-        }
-      ]
+      "publicat_la": "2026-12-30T19:09:44Z",
+      "descarcari": 0,
+      "assets": []
     },
     {
-      "tag": "1.0.0",
-      "nume": "1.0.0",
+      "tag": "v3.2.0",
+      "nume": "v3.2.0",
       "prerelease": false,
-      "publicat_la": "2025-01-11T01:55:13Z",
-      "descarcari": 151,
-      "assets": [
-        {
-          "nume": "hidroelectrica.zip",
-          "descarcari": 151,
-          "url": "https://github.com/cnecrea/hidroelectrica/releases/download/1.0.0/hidroelectrica.zip"
-        }
-      ]
+      "publicat_la": "2026-12-30T19:03:23Z",
+      "descarcari": 0,
+      "assets": []
     },
     {
-      "tag": "2.0.0",
-      "nume": "2.0.0",
+      "tag": "v3.1.0",
+      "nume": "v3.1.0",
       "prerelease": false,
-      "publicat_la": "2025-01-14T07:10:37Z",
-      "descarcari": 86,
-      "assets": [
-        {
-          "nume": "hidroelectrica.zip",
-          "descarcari": 86,
-          "url": "https://github.com/cnecrea/hidroelectrica/releases/download/2.0.0/hidroelectrica.zip"
-        }
-      ]
+      "publicat_la": "2026-03-17T07:44:20Z",
+      "descarcari": 0,
+      "assets": []
     },
     {
-      "tag": "2.1.0",
-      "nume": "2.1.0",
+      "tag": "v3.0.0",
+      "nume": "v3.0.0",
       "prerelease": false,
-      "publicat_la": "2025-01-14T13:29:17Z",
-      "descarcari": 70,
-      "assets": [
-        {
-          "nume": "hidroelectrica.zip",
-          "descarcari": 70,
-          "url": "https://github.com/cnecrea/hidroelectrica/releases/download/2.1.0/hidroelectrica.zip"
-        }
-      ]
-    },
-    {
-      "tag": "2.2.0",
-      "nume": "2.2.0",
-      "prerelease": false,
-      "publicat_la": "2025-01-14T23:18:15Z",
-      "descarcari": 21,
-      "assets": [
-        {
-          "nume": "hidroelectrica.zip",
-          "descarcari": 21,
-          "url": "https://github.com/cnecrea/hidroelectrica/releases/download/2.2.0/hidroelectrica.zip"
-        }
-      ]
+      "publicat_la": "2026-03-06T10:38:00Z",
+      "descarcari": 0,
+      "assets": []
     }
   ]
 }
