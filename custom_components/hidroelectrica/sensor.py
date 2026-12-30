@@ -24,6 +24,7 @@ from .coordinator import (
     HidroelectricaCoordinator,
     parse_date,
     parse_number,
+    usage_month,
 )
 
 PARALLEL_UPDATES = 0
@@ -66,6 +67,8 @@ async def async_setup_entry(
                     FacturaRestantaSensor(coordinator, uan),
                     SoldSensor(coordinator, uan),
                     IndexCurentSensor(coordinator, uan),
+                    CitirePermisaSensor(coordinator, uan),
+                    ConsumLunarSensor(coordinator, uan),
                 ]
             for year in data.payments:
                 if (uan, year) not in known:
@@ -289,6 +292,82 @@ class IndexCurentSensor(HidroelectricaEntity):
             for number, item in enumerate(account.readings, start=1):
                 label = f"#{number} {item.get('Date', NA)} ({item.get('ReadingType', '')})"
                 attributes[label] = f"{item.get('Index', NA)} kWh"
+        return attributes
+
+
+class CitirePermisaSensor(HidroelectricaEntity):
+    """"Da" cât timp indexul poate fi transmis, altfel "Nu"."""
+
+    _attr_name = "Citire permisă"
+
+    def __init__(self, coordinator: HidroelectricaCoordinator, uan: str) -> None:
+        """Inițializare senzor."""
+        super().__init__(coordinator, uan, "citire_permisa")
+
+    @property
+    def native_value(self) -> str | None:
+        """Da sau Nu; necunoscut dacă serverul nu spune clar."""
+        flag = str(self._account.window.get("Is_Window_Open")).lower()
+        return {"1": "Da", "true": "Da", "0": "Nu", "false": "Nu"}.get(flag)
+
+    @property
+    def icon(self) -> str:
+        """Icoana urmează starea."""
+        if self.native_value == "Da":
+            return "mdi:clock-check-outline"
+        return "mdi:clock-alert-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Perioadele, așa cum le trimite serverul."""
+        window = self._account.window
+        return {
+            "Început perioadă": window.get("OpeningDate") or NA,
+            "Sfârșit perioadă": window.get("ClosingDate") or NA,
+            "Început perioada următoare": window.get("NextMonthOpeningDate") or NA,
+            "Sfârșit perioada următoare": window.get("NextMonthClosingDate") or NA,
+        }
+
+
+class ConsumLunarSensor(HidroelectricaEntity):
+    """Consumul facturat în cea mai recentă lună."""
+
+    _attr_icon = "mdi:lightning-bolt"
+    _attr_name = "Consum lunar"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+
+    def __init__(self, coordinator: HidroelectricaCoordinator, uan: str) -> None:
+        """Inițializare senzor."""
+        super().__init__(coordinator, uan, "consum_lunar")
+
+    @property
+    def _months(self) -> list[tuple[str, float, float | None]]:
+        """Luna, consumul în kWh și suma în lei, începând cu cea mai nouă."""
+        months = []
+        for item in self._account.usage:
+            year, month = usage_month(item)
+            # `value` este în kWh; `UsageValue`, în ciuda numelui, este suma în lei
+            if year and (kwh := parse_number(item.get("value"))) is not None:
+                label = f"{MONTHS_RO[month - 1]} {year}"
+                months.append((label, kwh, parse_number(item.get("UsageValue"))))
+        return months
+
+    @property
+    def native_value(self) -> float | None:
+        """Consumul în kWh."""
+        return next((kwh for _, kwh, _ in self._months), None)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Lunile disponibile."""
+        months = self._months
+        attributes: dict[str, Any] = {"Luna": months[0][0] if months else NA}
+        for label, kwh, amount in months:
+            text = f"{kwh:g} kWh"
+            if amount is not None:
+                text += f" ({_format_lei(amount)})"
+            attributes[f"Consum {label}"] = text
         return attributes
 
 

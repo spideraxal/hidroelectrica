@@ -58,6 +58,18 @@ Această integrare pentru Home Assistant oferă **monitorizare completă** a dat
   - **📊 Atribute disponibile**:
       - Scadență
 
+### Senzor `Citire permisă`:
+  - **📅 Perioada de autocitire**:
+      - `Da` cât timp indexul poate fi transmis, altfel `Nu`.
+  - **📊 Atribute disponibile**:
+      - Începutul și sfârșitul perioadei curente și ale celei următoare
+
+### Senzor `Consum lunar`:
+  - **⚡ Consumul facturat (kWh)**:
+      - Consumul din cea mai recentă lună facturată.
+  - **📊 Atribute disponibile**:
+      - Consumul și suma pentru fiecare lună disponibilă
+
 ### Senzor `Arhivă`:
   - **📚 Date istorice**:
     - Afișează plățile lunare pentru fiecare an disponibil.
@@ -122,6 +134,26 @@ action:
     data:
       title: "Factură Restantă Detectată! ⚡"
       message: "Aveți o factură restantă în valoare de {{ state_attr('sensor.hidroelectrica_factura_restanta_XXXXXXXX', 'Total neachitat') }}."
+mode: single
+```
+
+### 📅 Automatizare pentru transmiterea indexului:
+Trimite o notificare când se deschide perioada de autocitire.
+
+```yaml
+alias: Transmite indexul Hidroelectrica
+triggers:
+  - trigger: state
+    entity_id: sensor.hidroelectrica_citire_permisa_XXXXXXXX
+    to: "Da"
+    not_from:
+      - unavailable
+      - unknown
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "Transmite indexul ⚡"
+      message: "Ultimul index: {{ states('sensor.hidroelectrica_index_curent_XXXXXXXX') }} kWh."
 mode: single
 ```
 

@@ -17,8 +17,11 @@ from .const import (
     URL_PODS,
     URL_PREVIOUS_READ,
     URL_READ_HISTORY,
+    URL_USAGE,
     URL_USER_SETTING,
     URL_VALIDATE_LOGIN,
+    URL_WINDOW,
+    URL_WINDOW_ENC,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -181,6 +184,57 @@ class HidroelectricaClient:
                     "Distributor": "",
                 },
             )
+        )
+
+    async def async_get_window(self, uan: str, account: str) -> dict[str, Any]:
+        """Perioada de autocitire; varianta ENC are aceleași date, cu starea criptată."""
+        payload = {
+            "MeterType": "E",
+            "UserID": self._user_id,
+            "UtilityAccountNumber": uan,
+            "AccountNumber": account,
+        }
+        try:
+            data = (await self._post(URL_WINDOW, payload)).get("Data")
+        except HidroelectricaConnectionError as err:
+            _LOGGER.debug("GetWindowDates indisponibil: %s", err)
+            data = None
+        if not isinstance(data, dict) or not data:
+            data = (await self._post(URL_WINDOW_ENC, payload)).get("Data")
+        return data if isinstance(data, dict) else {}
+
+    async def async_get_usage(self, uan: str, account: str) -> list[dict[str, Any]]:
+        """Consumul facturat pe luni."""
+        return _rows(
+            await self._post(
+                URL_USAGE,
+                {
+                    "date": "",
+                    "IsCSR": False,
+                    "IsUSD": False,
+                    "Mode": "M",
+                    "HourlyType": "H",
+                    "UsageType": "e",
+                    "UsageOrGeneration": False,
+                    "GroupId": 0,
+                    "LanguageCode": "RO",
+                    "Type": "D",
+                    "MeterNumber": "",
+                    "IsEnterpriseUser": False,
+                    "SeasonType": 0,
+                    "DateFromDaily": "",
+                    "IsNetUsage": False,
+                    "TimeOffset": "120",
+                    "UserType": "Residential",
+                    "DateToDaily": "",
+                    "UtilityId": 0,
+                    "IsLastTendays": False,
+                    "UserID": self._user_id,
+                    "UtilityAccountNumber": uan,
+                    "AccountNumber": account,
+                },
+            ),
+            "objUsageGenerationResultSetTwo",
         )
 
     async def _post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:

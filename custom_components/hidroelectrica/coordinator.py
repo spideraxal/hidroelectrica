@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import logging
@@ -42,6 +43,10 @@ class AccountData:
     pod: dict[str, Any] = field(default_factory=dict)
     meter: dict[str, Any] = field(default_factory=dict)
     previous_read: dict[str, Any] = field(default_factory=dict)
+    # Perioada de autocitire; gol dacă serverul nu a trimis-o
+    window: dict[str, Any] = field(default_factory=dict)
+    # Consumul lunar, de la cea mai nouă lună la cea mai veche
+    usage: list[dict[str, Any]] = field(default_factory=list)
     # Citirile, de la cea mai nouă la cea mai veche
     readings: list[dict[str, Any]] = field(default_factory=list)
 
@@ -114,6 +119,21 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict[str, AccountData]]):
             payments=payments,
             pod=await client.async_get_pod(uan),
         )
+        old = self.data.get(uan) if self.data else None
+        # Fără valoarea veche: o perioadă închisă între timp ar apărea deschisă
+        data.window = await self._async_optional(
+            "perioada de citire", client.async_get_window(uan, number), {}
+        )
+        data.usage = sorted(
+            await self._async_optional(
+                "consumul lunar",
+                client.async_get_usage(uan, number),
+                old.usage if old else [],
+            ),
+            key=usage_month,
+            reverse=True,
+        )
+        _LOGGER.debug("Perioada de citire: %s; consum: %s", data.window, data.usage[:1])
 
         installation, pod = data.pod.get("installation"), data.pod.get("pod")
         if installation and pod:
@@ -121,17 +141,47 @@ class HidroelectricaCoordinator(DataUpdateCoordinator[dict[str, AccountData]]):
             if serial := data.meter.get("CounterSeries"):
                 # Serverul a schimbat deja o dată ordinea citirilor
                 data.readings = sorted(
-                    await client.async_get_read_history(uan, installation, pod, serial),
+                    [
+                        item
+                        for item in await client.async_get_read_history(
+                            uan, installation, pod, serial
+                        )
+                        # La prosumatori, 1.8.0_P este energia produsă
+                        if item.get("Registers") != "1.8.0_P"
+                    ],
                     key=lambda item: (
                         parse_date(item.get("Date")) or date.min,
                         parse_number(item.get("Index")) or 0,
                     ),
                     reverse=True,
                 )
-            data.previous_read = await client.async_get_previous_read(
-                uan, installation, pod, data.pod.get("accountID", "")
+            # Serverul poate refuza cererea cât timp perioada de citire este închisă
+            data.previous_read = await self._async_optional(
+                "citirea anterioară",
+                client.async_get_previous_read(
+                    uan, installation, pod, data.pod.get("accountID", "")
+                ),
+                old.previous_read if old else {},
             )
         return data
+
+    async def _async_optional[T](
+        self, name: str, request: Awaitable[T], fallback: T
+    ) -> T:
+        """Date secundare: lipsa lor nu oprește actualizarea celorlalte."""
+        try:
+            return await request
+        except HidroelectricaConnectionError as err:
+            _LOGGER.debug("Nu s-a putut citi %s: %s", name, err)
+            return fallback
+
+
+def usage_month(item: dict[str, Any]) -> tuple[int, int]:
+    """Anul și luna unui rând de consum; (0, 0) dacă lipsesc."""
+    year, month = parse_number(item.get("Year")), parse_number(item.get("Month"))
+    if year and month and 1 <= month <= 12:
+        return int(year), int(month)
+    return 0, 0
 
 
 def parse_date(value: Any) -> date | None:

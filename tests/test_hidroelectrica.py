@@ -26,6 +26,9 @@ PATHS = (
     "API/UserLogin/GetUserSetting",
     "Service/Billing/GetBill",
     "Service/Billing/GetBillingHistoryList",
+    "Service/Usage/GetUsageGeneration",
+    "Service/SelfMeterReading/GetWindowDates",
+    "Service/SelfMeterReading/GetWindowDatesENC",
     "Service/SelfMeterReading/GetPods",
     "Service/SelfMeterReading/GetPreviousMeterRead",
     "Service/IndexHistory/GetMeterCounterSeries",
@@ -34,6 +37,8 @@ PATHS = (
 INDEX = f"sensor.{DOMAIN}_index_curent_{UAN}"
 BILL = f"sensor.{DOMAIN}_factura_restanta_{UAN}"
 BALANCE = f"sensor.{DOMAIN}_sold_{UAN}"
+WINDOW = f"sensor.{DOMAIN}_citire_permisa_{UAN}"
+USAGE = f"sensor.{DOMAIN}_consum_lunar_{UAN}"
 
 
 def reading(date, index):
@@ -49,6 +54,13 @@ class FakeServer:
         self.login_message = "Nume de utilizator sau parola incorecte."
         self.token = 0
         self.reject_sessions = False
+        self.fail = set()
+        self.window = {"OpeningDate": "20", "ClosingDate": "26", "Is_Window_Open": "0"}
+        self.usage = [
+            {"Year": 2025, "Month": 12, "value": 90, "UsageValue": 120.5},
+            {"Year": 2026, "Month": 11, "value": 143.0, "UsageValue": 200.4},
+            {"Year": 2026, "Month": 10, "value": "150,5", "UsageValue": None},
+        ]
         self.calls = []
         self.accounts = [{"UtilityAccountNumber": UAN, "AccountNumber": "55", "LastUpdate": "azi"}]
         self.bill = {"rembalance": "0,00", "duedate": "20261104"}
@@ -86,6 +98,8 @@ class FakeServer:
                 "BPNumber": "NLC1", "FirstName": "ION", "LastName": "POP",
                 "Address": "10, STRADA EXEMPLU, ORAS", "CityName": "ORAS", "Country": None,
             }]}})
+        if name in self.fail:
+            return reply(None, 400)
         if self.reject_sessions:
             return reply(None, 401)
         return reply({
@@ -96,6 +110,9 @@ class FakeServer:
                 "objBillingHistoryEntity": self.invoices,
             },
             "GetPods": {"Data": self.pods},
+            "GetUsageGeneration": {"Data": {"objUsageGenerationResultSetTwo": self.usage}},
+            "GetWindowDates": {"Data": self.window},
+            "GetWindowDatesENC": {"Data": {"OpeningDate": "20", "Is_Window_Open": "Zm9v"}},
             "GetPreviousMeterRead": {"Data": [{"prevMRResult": "2500", "prevMRDate": "2026-08-15T00:00:00Z"}]},
             "GetMeterCounterSeries": {"Data": self.series},
             "GetMeterReadHistory": {"Data": self.readings},
@@ -185,6 +202,62 @@ async def test_bill(hass, server, balance, due, state, unpaid, number):
     assert hass.states.get(BALANCE).state == number
 
 
+@pytest.mark.parametrize(("flag", "state"), [("1", "Da"), (0, "Nu"), (True, "Da"), ("Zm9v", "unknown"), (None, "unknown")])
+async def test_reading_window(hass, server, flag, state):
+    server.window["Is_Window_Open"] = flag
+    await setup(hass)
+    assert hass.states.get(WINDOW).state == state
+    assert hass.states.get(WINDOW).attributes["Sfârșit perioadă"] == "26"
+
+
+async def test_reading_window_falls_back_for_dates(hass, server):
+    """Varianta ENC are datele, dar starea ei criptată nu se ghicește."""
+    server.fail = {"GetWindowDates"}
+    await setup(hass)
+    assert hass.states.get(WINDOW).state == "unknown"
+    assert hass.states.get(WINDOW).attributes["Început perioadă"] == "20"
+
+
+async def test_monthly_usage(hass, server):
+    await setup(hass)
+    state = hass.states.get(USAGE)
+    assert float(state.state) == 143
+    assert state.attributes["Luna"] == "noiembrie 2026"
+    assert state.attributes["Consum noiembrie 2026"] == "143 kWh (200,40 lei)"
+    assert state.attributes["Consum octombrie 2026"] == "150.5 kWh"
+
+
+@pytest.mark.parametrize("usage", [None, [], [{"Year": None, "Month": 13, "value": 5}]])
+async def test_monthly_usage_missing(hass, server, usage):
+    server.usage = usage
+    await setup(hass)
+    assert hass.states.get(USAGE).state == "unknown"
+
+
+async def test_optional_data_does_not_break_the_rest(hass, server, freezer):
+    """GetPreviousMeterRead poate răspunde 400 în afara perioadei de citire."""
+    await setup(hass)
+    server.fail = {"GetPreviousMeterRead", "GetUsageGeneration", "GetWindowDates", "GetWindowDatesENC"}
+    server.readings.insert(0, reading("20/12/2026", "3100"))
+    await tick(hass, freezer, 3601)
+    assert hass.states.get(INDEX).state == "3100"
+    assert hass.states.get(INDEX).attributes["Index anterior"] == "2500"
+    assert float(hass.states.get(USAGE).state) == 143
+    assert hass.states.get(WINDOW).state == "unknown"
+
+
+async def test_optional_data_missing_at_startup(hass, server):
+    server.fail = {"GetPreviousMeterRead", "GetUsageGeneration", "GetWindowDates", "GetWindowDatesENC"}
+    assert (await setup(hass)).state is ConfigEntryState.LOADED
+    assert hass.states.get(INDEX).state == "3000"
+
+
+async def test_produced_energy_is_not_the_index(hass, server):
+    server.readings.insert(0, reading("20/12/2026", "77") | {"Registers": "1.8.0_P"})
+    await setup(hass)
+    assert hass.states.get(INDEX).state == "3000"
+
+
 async def test_payments_update_and_new_year(hass, server, freezer):
     """Regresie: arhiva era calculată o singură dată, la pornire."""
     await setup(hass)
@@ -206,7 +279,7 @@ async def test_no_expired_session_on_poll(hass, server, freezer):
     await setup(hass)
     first = len(server.calls)
     await tick(hass, freezer, 3601)
-    assert len(server.calls) == 2 * first == 18
+    assert len(server.calls) == 2 * first == 22
     assert server.token == 2
 
 
@@ -307,7 +380,7 @@ async def test_upgrade_from_3_1_keeps_entities(hass, server, options, expected):
     assert entry.runtime_data.update_interval == timedelta(seconds=expected)
     for entity_id in old.values():
         assert hass.states.get(entity_id).state not in ("unavailable", "unknown")
-    assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 6  # + Sold de plată
+    assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 8  # + Sold de plată, Citire permisă, Consum lunar
 
 
 async def test_unload_and_headers(hass, server, aioclient_mock):
